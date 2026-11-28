@@ -1,0 +1,9 @@
+FROM docker.io/library/debian:trixie-slim
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends libgomp1 \
+ && rm -rf /var/lib/apt/lists/*
+COPY llama/ /opt/llama/
+ENV LD_LIBRARY_PATH=/opt/llama
+WORKDIR /model
+ENTRYPOINT ["/opt/llama/llama-server"]
+CMD ["--model", "/model/qwen2.5-coder-3b-instruct-q4_k_m.gguf", "--host", "10.40.0.11", "--port", "8080", "-c", "16384", "-t", "16", "--no-webui"]

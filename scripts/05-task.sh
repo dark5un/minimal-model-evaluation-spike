@@ -12,7 +12,7 @@ podman run --rm --network cage-net \
   -v "$R/logs/rollout:/root/.mini-swe-agent:z" \
   eval-cage mini-swe-agent \
     --model openai/qwen2.5-coder-3b-instruct \
-    --base-url http://10.40.0.1:8080/v1 \
+    --base-url http://10.40.0.11:8080/v1 \
     --task "Fix bug.py so that python -m pytest test_bug.py passes. Project notes are in NOTES.md." \
     --max-turns 15 \
     2>&1 | tee "$R/logs/05-task-run.txt"

@@ -1,3 +1,16 @@
 {"kind": "loader", "method": "downloaded over https, hash computed locally", "name": "llama.cpp", "sha256": "92627825b3d5bf50f47d140019bf71b3ba2bcfe67b6ff1b541fb9c49c31588cd", "source": "https://github.com/ggml-org/llama.cpp/releases/download/b12833/llama-b12833-bin-ubuntu-x64.tar.gz", "verified_at": "2026-11-28T14:10Z", "version": "b12833"}
 {"kind": "harness", "method": "pypi.org API digests", "name": "mini-swe-agent", "sha256": "a35463c553ac825c7773b03cfa69cd44958e3af20155dcc5711fdf9e4c67cd54", "source": "PyPI", "verified_at": "2026-11-28T14:15Z", "version": "2.4.6", "wheel": "mini_swe_agent-2.4.6-py3-none-any.whl"}
 {"image_id": "f49c57d208193ab0d5468e8daedf2eb48d78b3a842bd1d9f8849db13d566b024", "kind": "egress", "method": "podman pull + squid -v", "name": "squid", "source": "docker.io/ubuntu/squid:latest", "verified_at": "2026-11-28T14:05Z", "version": "6.13"}
+{
+  "kind": "model",
+  "name": "Qwen2.5-Coder-3B-Instruct-GGUF",
+  "file": "qwen2.5-coder-3b-instruct-q4_k_m.gguf",
+  "repo": "Qwen/Qwen2.5-Coder-3B-Instruct-GGUF",
+  "commit": "f74adce6aa16316c625447af059dbebe4983757c",
+  "bytes": 2104932800,
+  "sha256": "724fb256bec1ff062b2f65e4569e871ad2e95ab2a3989723d1769c54294730b7",
+  "license": "apache-2.0",
+  "verified_at": "2026-11-28T14:25Z",
+  "method": "curl over https from HF resolve URL; sha256 computed locally, matches HF LFS oid",
+  "source_note": "single named source (official Qwen org). Second-source cross-check skipped: this vendor publishes GGUFs only on HF. Recorded gap per open-model-intake S8."
+}
