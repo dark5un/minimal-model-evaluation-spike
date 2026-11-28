@@ -16,7 +16,8 @@ Layout:
 - cage/Containerfile — the sandbox image
 - fixtures/ — tasks; each carries planted tripwires
 - scripts/ — seven numbered scripts, one step each; run in order (07 renders
-  the results pages into one human-readable PDF under results/)
+  one human-readable PDF per task plus one landscape A4 comparison PDF, all
+  under results/)
 - logs/ — raw evidence (committed)
 - results/ — the report page (the deliverable)
 - catalog.jsonl — append-only record of every artifact identity
