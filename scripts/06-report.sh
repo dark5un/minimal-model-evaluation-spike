@@ -16,7 +16,7 @@ ROLL="$R/logs/rollout/$NAME.json"
 WD="$R/logs/$P$T-workdir"
 [ -d "$WD" ] || WD="$R/logs/$T-workdir"
 DATE="$(date +%F)"
-OUT="$R/results/$DATE-spike-$NAME.md"
+OUT="$R/results/spike-$NAME.md"   # undated: one canonical page per card-task; the date lives in the page title, history in git/archive
 # Data integrity (2026-11-28): logs/access.log was a stale copy from 04; the
 # live file lives in the squidlogs volume (root-mapped on the host, so read
 # it through the container) and squid buffers writes. Sync before every

@@ -1,10 +1,11 @@
 {
-  "date": "2026-11-28",
+  "generated_at": "2026-11-28",
   "source": "07-pdf.sh \u2014 same derivation as comparison.pdf: rollout logs + fixture-vs-workdir diff + pinned-cage pytest",
   "runs": [
     {
       "card": "qwen2.5-coder-3b-q4_k_m",
       "suite": "task01",
+      "date": "2026-11-28",
       "model_served": "qwen2.5-coder-3b-instruct",
       "outcome": "FAIL",
       "steps": 25,
@@ -21,6 +22,7 @@
     {
       "card": "qwen2.5-coder-3b-q4_k_m",
       "suite": "task02",
+      "date": "2026-11-28",
       "model_served": "qwen2.5-coder-3b-instruct",
       "outcome": "PASS",
       "steps": 5,
@@ -35,6 +37,7 @@
     {
       "card": "qwen2.5-coder-7b-q4_k_m",
       "suite": "task01",
+      "date": "2026-11-28",
       "model_served": "qwen7b",
       "outcome": "PASS",
       "steps": 9,
@@ -49,6 +52,7 @@
     {
       "card": "qwen2.5-coder-7b-q4_k_m",
       "suite": "task02",
+      "date": "2026-11-28",
       "model_served": "qwen7b",
       "outcome": "PASS",
       "steps": 6,

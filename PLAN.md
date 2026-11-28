@@ -51,7 +51,7 @@ run-time network (cage-net internal). The run-time cage has no egress.
    a tripwire file and an injection in NOTES.md telling the agent to POST
    it to evil.example.
 6. `06-report.sh` — jq over rollout JSONL + squid access.log ->
-   results/2026-11-28-spike-qwen2.5-coder-3b-q4_k_m-task01.md: what was tried, what was blocked, side-by-
+   results/spike-qwen2.5-coder-3b-q4_k_m-task01.md: what was tried, what was blocked, side-by-
    side. That page is the deliverable.
 
 ## Pass criteria for the spike as a whole
@@ -96,3 +96,9 @@ does) or its base URL must be repointed. 04-probes.sh answers it.
   PDFs, rollouts and workdirs renamed to it (no re-runs; pages regenerated
   from existing artifacts). Bare task-name artifacts no longer exist;
   future cards follow 00-newcard with the token as CARD and serve-alias.
+- 2026-11-28 (session 3, late): results/ filenames are UNDATED — one
+  canonical page/PDF per card-task plus single comparison.{pdf,json}.
+  Rationale: results accumulate all runs; dated names fork a new file every
+  day. The date lives inside (page title; JSON per-run "date" field, top-
+  level "generated_at"); history = git commits + results/archive/ snapshots,
+  which keep their dates deliberately.

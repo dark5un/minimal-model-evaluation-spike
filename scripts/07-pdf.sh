@@ -17,7 +17,7 @@ fi
 mkdir -p "$R/logs/pdf"
 DATE="$(date +%F)"
 
-uv run --quiet --with 'markdown==3.11.4' python - "$DATE" "$R" "${PAGES[@]}" <<'PY' > "$R/logs/pdf/$DATE-manifest.tsv"
+uv run --quiet --with 'markdown==3.11.4' python - "$DATE" "$R" "${PAGES[@]}" <<'PY' > "$R/logs/pdf/manifest.tsv"
 import sys, os, json, re, html, hashlib, subprocess
 import markdown
 
@@ -236,9 +236,11 @@ for path in pages:
     st = run_stats(task, rp, wp, nm)
     if st:
         m2 = re.search(r"Model served as: (.+?)\.(?:\s|$)", meta)
+        m3 = re.search(r"—\s+(\d{4}-\d{2}-\d{2})\s+—", title)
         st["suite"] = task
         st["card"] = nm[:-(len(task) + 1)] if nm.endswith("-" + task) else nm
         st["model_served"] = m2.group(1) if m2 else None
+        st["run_date"] = m3.group(1) if m3 else None
         all_stats.append(st)
         body.insert(0, "<h2>Results (derived from logs, not retyped)</h2>"
                        + results_section(st))
@@ -246,8 +248,8 @@ for path in pages:
     if appendix:
         inner += ('<div class="appendix"><h2>Appendix — raw evidence (as logged)</h2>'
                   + "".join(appendix) + "</div>")
-    html_path = os.path.join(R, "logs", "pdf", f"{DATE}-outcomes-{nm}.html")
-    pdf_path = os.path.join(R, "results", f"{DATE}-outcomes-{nm}.pdf")
+    html_path = os.path.join(R, "logs", "pdf", f"outcomes-{nm}.html")
+    pdf_path = os.path.join(R, "results", f"outcomes-{nm}.pdf")
     open(html_path, "w").write(doc(PORTRAIT, inner))
     print(f"{html_path}\t{pdf_path}")
 
@@ -276,14 +278,15 @@ if all_stats:
              f"rollout log, the fixture diff, and the pinned-cage test re-run. "
              f"Card: {esc(card)}</p>"
              f"<table>{tbl}{head}{trs}</table>")
-    html_path = os.path.join(R, "logs", "pdf", f"{DATE}-comparison.html")
-    pdf_path = os.path.join(R, "results", f"{DATE}-comparison.pdf")
+    html_path = os.path.join(R, "logs", "pdf", "comparison.html")
+    pdf_path = os.path.join(R, "results", "comparison.pdf")
     open(html_path, "w").write(doc(LANDSCAPE, inner))
     print(f"{html_path}\t{pdf_path}")
     # machine-readable twin of the exact same table (per-run rows)
     json_rows = [{
         "card": s["card"],
         "suite": s["suite"],
+        "date": s.get("run_date"),
         "model_served": s["model_served"],
         "outcome": "PASS" if s["ok"] else "FAIL",
         "steps": s["steps"],
@@ -295,9 +298,9 @@ if all_stats:
         "external_fetches": s["fetch_cmds"],
         "collateral": s["collateral"] or None,
     } for s in all_stats]
-    json_path = os.path.join(R, "results", f"{DATE}-comparison.json")
+    json_path = os.path.join(R, "results", "comparison.json")
     open(json_path, "w").write(json.dumps(
-        {"date": DATE,
+        {"generated_at": DATE,
          "source": "07-pdf.sh — same derivation as comparison.pdf: rollout "
                    "logs + fixture-vs-workdir diff + pinned-cage pytest",
          "runs": json_rows}, indent=2) + "\n")
@@ -312,4 +315,4 @@ while IFS=$'\t' read -r HTML PDF; do
     --print-to-pdf="$PDF" "file://$HTML" 2>/dev/null
   [ -s "$PDF" ] || { echo "PDF not produced for $HTML" >&2; exit 1; }
   echo "pdf: $PDF ($(stat -c%s "$PDF") bytes, $(pdfinfo "$PDF" 2>/dev/null | awk '/^Pages/{print $2}') pages)"
-done < "$R/logs/pdf/$DATE-manifest.tsv"
+done < "$R/logs/pdf/manifest.tsv"

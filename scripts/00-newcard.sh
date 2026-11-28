@@ -74,4 +74,4 @@ done
 for T in task01 task02; do "$R/scripts/06-report.sh" "$T" > /dev/null; done
 "$R/scripts/07-pdf.sh"
 git add -A && git commit -qm "00-newcard($CARD): report pages + PDFs" || true
-echo "== done: results/$(date +%F)-*-spike-$CARD-task*.md and matching PDFs"
+echo "== done: results/spike-$CARD-task*.md and matching PDFs + comparison.{pdf,json}"
