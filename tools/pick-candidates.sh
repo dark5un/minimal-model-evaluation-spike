@@ -20,27 +20,26 @@ jq -c '.queries[]' "$Q" | while read -r args; do
   hf models ls --json --expand downloads,tags,gated,author "${A[@]}" >> "$TMP"
   sleep 1
 done
-FAM='([.tags[]? | select(startswith("base_model:quantized:"))][0] // "self:\(.id)" | sub("^base_model:quantized:";""))'
-# extra_repos: operator-pinned ids that must compete for slots even when
-# HF's param metadata is missing and search queries skip them.
+# extra_repos: operator-pinned ids — guaranteed slots, not outvoted by rank
 jq -r '.extra_repos[]?' "$Q" 2>/dev/null | while read -r XR; do
   hf models info "$XR" --json --expand downloads,tags,gated,author \
-    | jq -c '[.]' >> "$TMP"
+    | jq -c '[. + {pinned:true}]' >> "$TMP"
   sleep 1
 done
+FAM='([.tags[]? | select(startswith("base_model:quantized:"))][0] // "self:\(.id)" | sub("^base_model:quantized:";""))'
 SEL=$(jq -s "
 [ .[][]
   | select(.gated != true)
-  | select(.id | test(\"$EXCL\"; \"i\") | not)
-  | {id, author, downloads, tags,
+  | select(.id | test(\$excl; \"i\") | not)
+  | {id, author, downloads, tags, pinned: (.pinned // false),
      moe: ([.tags[]? | select(. == \"moe\")] | length > 0),
      family: $FAM, canonical: false}
 ]
-| unique_by(.id)
+| group_by(.id) | map(sort_by((.pinned|not), (0 - .downloads))[0])
 | map(if .id == .family then .canonical = true else . end)
-| group_by(.family) | map(sort_by((.canonical|not), (0 - .downloads))[0])
-| sort_by((.moe|not), (0 - .downloads)) | .[0:$N]
-" --argjson N "$N" "$TMP")
+| group_by(.family) | map(sort_by((.pinned|not), (.canonical|not), (0 - .downloads))[0])
+| sort_by((.pinned|not), (.moe|not), (0 - .downloads)) | .[0:\$N]
+" --arg excl "$EXCL" --argjson N "$N" "$TMP")
 : > "$SELT"
 echo "$SEL" | jq -c '.[]' | while read -r ENTRY; do
   REPO="$(jq -r '.id' <<<"$ENTRY")"

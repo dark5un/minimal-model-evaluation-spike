@@ -9,5 +9,5 @@ F="$1"; IFACE="--interface text"
 [ "${2:-}" = "--interface-preflight" ] && IFACE=""   # omit flag -> 00 runs preflight and stops
 jq -r --arg ifc "$IFACE" '
   .cards[] | select(.file != null and .commit != null)
-  | "scripts/00-newcard.sh \(.card) \(.repo) \(.file) \(.commit) \($ifc)"
+  | "scripts/00-newcard.sh \(.card) \(.id) \(.file) \(.commit) \($ifc)"
 ' "$F" | sed 's/ *$//'
