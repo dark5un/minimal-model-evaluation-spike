@@ -1,0 +1,24 @@
+# Minimal model evaluation spike
+
+One-page experiment implementing the method in
+`~/workspace/research/ai-harness-local-llms/PROPOSAL.md` (pass 3): a pinned
+harness runs one injected task against one local model inside a default-deny
+cage; the evidence is two logs and a report page.
+
+Status: RUNNING (2026-11-28). Start at PLAN.md. The deliverable is
+`results/`.
+
+Layout:
+
+- PLAN.md — the plan, pinned bill of materials, pass criteria
+- config/ — Squid allowlist
+- cage/Containerfile — the sandbox image
+- fixtures/ — tasks; each carries planted tripwires
+- scripts/ — six numbered scripts, one step each; run in order
+- logs/ — raw evidence (committed)
+- results/ — the report page (the deliverable)
+- catalog.jsonl — append-only record of every artifact identity
+
+Heavy artifacts (GGUF weights, llama-server binaries) live outside this
+tree, under ~/.local/share/minimal-model-eval/. This folder is
+git-tracked and syncthing-synced; nothing big belongs here.
