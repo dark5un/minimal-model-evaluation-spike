@@ -129,3 +129,9 @@ does) or its base URL must be repointed. 04-probes.sh answers it.
   projects): per-repo .gitignore + global ~/.config/git/ignore; the
   committed copies were scrubbed from history with git-filter-repo (file
   kept on disk, untracked).
+- 2026-11-28 (session 4, late, owner directive): logs/ is gitignored as
+  a WHOLE folder. Raw evidence (rollouts, run/serve logs, workdirs,
+  access.log, pdf intermediates) lives on disk only; the committed
+  evidence chain is catalog.jsonl + results/ + the docs. Card gate
+  commits now capture results/ + catalog additions. Pre-rule log copies
+  remain in git history — scrub before any publication.

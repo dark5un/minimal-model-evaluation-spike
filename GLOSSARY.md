@@ -68,7 +68,9 @@ the session that made them.
 ## Artifacts (files)
 
 - rollout — the harness trajectory JSON (messages + api_calls), raw
-  evidence, committed.
+  evidence on disk (logs/ is gitignored as a whole — Panos rule
+  2026-11-28; the committed evidence chain is catalog.jsonl + results/
+  + PLAN/GLOSSARY).
 - run log — logs/<card>-<task>-run.log: harness stdout for that run (05).
 - serve log — logs/llama-server-<alias>.log: loader container stdout,
   captured by 02 at serve time (recreating the container loses podman

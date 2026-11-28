@@ -23,7 +23,7 @@ Layout:
   commands), run-batch.sh (sequential resumable batch loop)
 - queries/ + candidates/ — stored filters and staged batches
 - inventory/ — weekly HF snapshots (gitignored, heavy)
-- logs/ — raw evidence (committed)
+- logs/ — raw evidence (on disk; whole folder gitignored)
 - results/ — the report page (the deliverable)
 - catalog.jsonl — append-only record of every artifact identity
 
