@@ -20,6 +20,7 @@ while [ $# -gt 0 ]; do
 done
 [ -z "$IFACE" ] || [ "$IFACE" = native ] || [ "$IFACE" = text ] || { echo "interface must be native|text" >&2; exit 1; }
 export CARD MODEL_ID="$CARD" IFACE
+P="${CARD}-"
 
 MODELS="$HOME/.local/share/minimal-model-eval/models"
 
@@ -69,6 +70,10 @@ echo "== gate 5: task twins (interface=$IFACE)"
 cd "$R"
 git add -A && git commit -qm "00-newcard($CARD): weights pinned+verified, cage re-probed, serving preflight — pre-run state" || true
 for T in task01 task02; do
+  if [ -f "$R/logs/rollout/$P$T.json" ] && [ -s "$R/logs/rollout/$P$T.json" ]; then
+    echo "-- $T: rollout exists, run skipped (archive with -runN to repeat)"
+    continue
+  fi
   echo "-- $T"; "$R/scripts/05-task.sh" "$T"
   git add -A && git commit -qm "00-newcard($CARD): $T run artifacts" || true
 done
