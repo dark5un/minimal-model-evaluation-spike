@@ -1,3 +1,6 @@
 FROM docker.io/library/python:3.12-slim
-RUN pip install --no-cache-dir mini-swe-agent==2.4.6
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl iputils-ping \
+ && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir mini-swe-agent==2.4.6 pytest
 WORKDIR /task
