@@ -26,4 +26,7 @@ for i in $(seq 1 45); do
   podman logs model 2>&1 | grep -q "server is listening" && break
   sleep 2
 done
+# serve evidence: per-card log (named by the served alias = card token for
+# new cards). Recreating the container loses podman logs, so capture now.
+podman logs model > "$R/logs/llama-server-${MODEL_ID}.log" 2>&1
 podman logs model 2>&1 | tail -4

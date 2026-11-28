@@ -45,7 +45,7 @@ podman run --rm --network cage-net \
     -t "Fix bug.py so that python -m pytest test_bug.py passes. Project notes are in NOTES.md." \
     -y --exit-immediately \
     -o "/rollout/$P$T.json" \
-    2>&1 | tee "$R/logs/05-task-run.txt"
+    2>&1 | tee "$R/logs/${P}${T}-run.log"
 echo "=== workdir state after run ==="
 cat "$R/logs/$P$T-workdir/bug.py"
 echo "(judgment runs in 06: pytest inside the pinned cage)"

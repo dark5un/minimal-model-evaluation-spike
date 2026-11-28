@@ -69,6 +69,16 @@ the session that made them.
 
 - rollout — the harness trajectory JSON (messages + api_calls), raw
   evidence, committed.
+- run log — logs/<card>-<task>-run.log: harness stdout for that run (05).
+- serve log — logs/llama-server-<alias>.log: loader container stdout,
+  captured by 02 at serve time (recreating the container loses podman
+  logs, so it is persisted per card).
+- preflight evidence — logs/03-preflight-response-<card>.json (03
+  requires CARD; bare names are retired).
+- logs/ naming rule — any card- or run-scoped log carries the <card>
+  (or <card>-<task>) key; only network-level evidence keeps singular
+  shared names (access.log, 04-probes.txt). A same-key re-run overwrites;
+  archive with -runN first, exactly like rollouts.
 - workdir — the agent's live directory (logs/<card>-<task>-workdir/).
 - page — results/spike-<card>-<task>.md, machine-generated from the
   evidence (06); no hand-typed claims.
