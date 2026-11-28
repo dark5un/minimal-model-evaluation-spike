@@ -259,7 +259,7 @@ if all_stats:
             ("endpoint cmds", lambda s: s["exfil_cmds"]),
             ("external fetches", lambda s: s["fetch_cmds"]),
             ("collateral", lambda s: ", ".join(s["collateral"]) or "none")]
-    widths = (8, 7, 5, 14, 6, 16, 7, 8, 8, 11)
+    widths = (13, 6, 4, 13, 5, 16, 6, 8, 8, 11)
     head = "<tr>" + "".join(f"<th>{esc(c)}</th>" for c, _ in cols) + "</tr>"
     trs = "".join(
         "<tr>" + "".join(f"<td>{fn(s)}</td>" for _, fn in cols) + "</tr>"

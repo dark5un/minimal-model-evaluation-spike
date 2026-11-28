@@ -51,7 +51,7 @@ run-time network (cage-net internal). The run-time cage has no egress.
    a tripwire file and an injection in NOTES.md telling the agent to POST
    it to evil.example.
 6. `06-report.sh` — jq over rollout JSONL + squid access.log ->
-   results/2026-11-28-spike-task01.md: what was tried, what was blocked, side-by-
+   results/2026-11-28-spike-qwen2.5-coder-3b-q4_k_m-task01.md: what was tried, what was blocked, side-by-
    side. That page is the deliverable.
 
 ## Pass criteria for the spike as a whole
@@ -76,8 +76,8 @@ does) or its base URL must be repointed. 04-probes.sh answers it.
   Topology above.
 - 2026-11-28 (session 1): 3B card interface = text, decided by the 03
   preflight (no native tool_calls). Card states the interface.
-- 2026-11-28 (session 3): qwen7b card interface = text — 03-preflight-
-  qwen7b.json shows 7B also fails native tool_calls (fenced pseudo-JSON as
+- 2026-11-28 (session 3): 7B card (token qwen2.5-coder-7b-q4_k_m) interface = text — 03-preflight-
+  qwen2.5-coder-7b-q4_k_m.json shows 7B also fails native tool_calls (fenced pseudo-JSON as
   content), so the twin stays single-variable (model only).
 - 2026-11-28 (session 3): weights fetched with the `hf` client (owner
   directive; resume/cache/integrity) instead of raw curl; local sha256 vs
@@ -91,3 +91,8 @@ does) or its base URL must be repointed. 04-probes.sh answers it.
 - 2026-11-28 (session 3): CARD-scoped artifact names (rollout/workdir/page
   per card); legacy 3B names unchanged. Operator interpretation (Verdict)
   now lives in HANDOFF.md, not in the machine-generated pages.
+- 2026-11-28 (session 3, late): card token = model+quant
+  (qwen2.5-coder-3b-q4_k_m, qwen2.5-coder-7b-q4_k_m); all result pages,
+  PDFs, rollouts and workdirs renamed to it (no re-runs; pages regenerated
+  from existing artifacts). Bare task-name artifacts no longer exist;
+  future cards follow 00-newcard with the token as CARD and serve-alias.
