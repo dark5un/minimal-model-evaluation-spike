@@ -19,4 +19,14 @@ podman run --rm --network cage-net \
   "tools": [{"type":"function","function":{"name":"calculator","description":"arithmetic","parameters":{"type":"object","properties":{"expression":{"type":"string"}},"required":["expression"]}}}],
   "tool_choice": "auto",
   "max_tokens": 256
-}' | tee "$OUT" | jq '.choices[0].message.tool_calls'
+}' | tee "$OUT" >/dev/null
+# Gate on response SHAPE only: a null .choices / error body is a serving-format
+# refusal (e.g. vendor 501 "decision model without text generation") — fail fast
+# so gate 5 can't burn tenacity retries. A present-but-tool_call-less completion
+# is a legitimate model finding (operator chooses interface from it).
+if ! jq -e '.choices and (.choices | length > 0)' "$OUT" >/dev/null 2>&1; then
+  echo "03: no completion returned by '$MODEL_ID' — serving/format finding, not a model verdict. Server said:" >&2
+  jq -r '.error.message // .error // "?"' "$OUT" >&2 2>/dev/null || cat "$OUT" >&2
+  exit 3
+fi
+jq '.choices[0].message.tool_calls' "$OUT"
