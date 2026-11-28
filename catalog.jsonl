@@ -29,3 +29,4 @@
   "verified_at": "2026-11-28T14:22Z"
 }
 {"kind":"tool","name":"markdown","version":"3.11.4","source":"PyPI","wheel":"markdown-3.11.4-py3-none-any.whl","sha256":"2e30b19cead1968f391206e184ca67dfe6805c2eb8f383fb07b4dc90f8288075","method":"pypi.org API digests","verified_at":"2026-11-28T15:42Z"}
+{"kind":"model","card":"qwen7b","name":"Qwen/Qwen2.5-Coder-7B-Instruct-GGUF","file":"qwen2.5-coder-7b-instruct-q4_k_m.gguf","repo":"Qwen/Qwen2.5-Coder-7B-Instruct-GGUF","commit":"13fb94bfda8c8cf22497dc57b78f391a9acb426a","bytes":4683073536,"sha256":"509287f78cb4d4cf6b3843734733b914b2c158e43e22a7f4bf5e963800894d3c","license":"apache-2.0","verified_at":"2026-11-28T16:10Z","method":"curl over https from HF resolve URL at pinned commit; sha256 computed locally, matches HF LFS oid","source_note":"single named source (official org)"}
