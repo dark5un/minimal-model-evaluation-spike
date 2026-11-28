@@ -25,3 +25,11 @@ Layout:
 Heavy artifacts (GGUF weights, llama-server binaries) live outside this
 tree, under ~/.local/share/minimal-model-eval/. This folder is
 git-tracked and syncthing-synced; nothing big belongs here.
+
+## License
+
+This repo (scripts, fixtures, plans, logs, reports): Apache-2.0, see
+LICENSE — Copyright 2026 Panagiotis Xynos. Third-party artifacts keep
+their own licenses and are pinned in catalog.jsonl (the model weights are
+themselves apache-2.0; the harness, proxy image, and loader carry their
+upstream terms).
