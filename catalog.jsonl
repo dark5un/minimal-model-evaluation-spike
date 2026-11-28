@@ -14,3 +14,17 @@
   "method": "curl over https from HF resolve URL; sha256 computed locally, matches HF LFS oid",
   "source_note": "single named source (official Qwen org). Second-source cross-check skipped: this vendor publishes GGUFs only on HF. Recorded gap per open-model-intake S8."
 }
+{
+  "kind": "image",
+  "name": "eval-cage",
+  "image_id": "d4d3c6519ae24e2f11cf6c728ecf1c4d494439a90b0f0159368331786e68dee4",
+  "built_from": "cage/Containerfile (python:3.12-slim + curl + mini-swe-agent==2.4.6 + pytest)",
+  "verified_at": "2026-11-28T14:16Z"
+}
+{
+  "kind": "image",
+  "name": "eval-model",
+  "image_id": "e2f3efaa49ba5c7874b9e27373a665d9d7d0cac27e0c05bace819ccee6aa5665",
+  "built_from": "model/Containerfile (debian:trixie-slim + libgomp1 + pinned llama-b12833 sha 92627825...)",
+  "verified_at": "2026-11-28T14:22Z"
+}
