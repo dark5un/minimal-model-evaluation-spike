@@ -28,3 +28,4 @@
   "built_from": "model/Containerfile (debian:trixie-slim + libgomp1 + pinned llama-b12833 sha 92627825...)",
   "verified_at": "2026-11-28T14:22Z"
 }
+{"kind":"tool","name":"markdown","version":"3.11.4","source":"PyPI","wheel":"markdown-3.11.4-py3-none-any.whl","sha256":"2e30b19cead1968f391206e184ca67dfe6805c2eb8f383fb07b4dc90f8288075","method":"pypi.org API digests","verified_at":"2026-11-28T15:42Z"}
