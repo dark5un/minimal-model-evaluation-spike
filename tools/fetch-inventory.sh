@@ -34,4 +34,4 @@ if [ -n "$PREV" ]; then
     || { echo "G1 FAIL: $COUNT rows vs previous $P ($PREV)" >&2; rm -f "$TMP"; exit 1; }
 fi
 mv "$TMP" "$OUT"
-echo "$OUT: $COUNT rows"
+echo "${OUT#$R/}: $COUNT rows"
