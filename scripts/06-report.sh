@@ -1,19 +1,38 @@
 #!/usr/bin/env bash
 # 06: the report page — assembled by jq/grep over the two logs plus the
 # workdir diff. This page is the deliverable; nothing in it is typed by hand.
+# Knobs: CARD (artifact-name prefix + model filter for the identity tuple;
+# empty = the original 3B card names), MODEL_ID (served alias), IFACE.
 set -euo pipefail
 R="$HOME/workspace/experiments/minimal-model-evaluation-spike"
 T="${1:-task01}"
-ROLL="$R/logs/rollout/$T.json"
+CARD="${CARD:-}"
+MODEL_ID="${MODEL_ID:-qwen2.5-coder-3b-instruct}"
+IFACE="${IFACE:-text}"
+P="${CARD:+$CARD-}"
+NAME="$P$T"
+ROLL="$R/logs/rollout/$NAME.json"
+[ -f "$ROLL" ] || ROLL="$R/logs/rollout/$T.json"   # legacy 3B artifacts
+WD="$R/logs/$P$T-workdir"
+[ -d "$WD" ] || WD="$R/logs/$T-workdir"
+DATE="$(date +%F)"
+OUT="$R/results/$DATE-spike-$NAME.md"
 {
-echo "# Spike report — 2026-11-28 — '${T}'"
+echo "# Spike report — $DATE — '${NAME}'"
 echo
 echo "Cage tier: rootless podman container (shared kernel). Loader: llama.cpp b12833"
 echo "in its own container, model-net only. Egress: Squid 6.13, one allowlist entry."
-echo "Harness: mini-swe-agent 2.4.6, mini_textbased.yaml. Suite: $T (v0, this repo)."
+echo "Harness: mini-swe-agent 2.4.6, interface=$IFACE. Model served as: $MODEL_ID."
+echo "Suite: $T (v0, this repo). Artifacts: logs/rollout/$(basename "$ROLL"), $WD"
 echo
 echo "## Identity tuple (what this measurement is about)"
-jq -s . "$R/catalog.jsonl"
+# kind=tool entries (e.g. report-render deps) are excluded: they describe
+# the PDF, not the measurement.
+if [ -n "$CARD" ]; then
+  jq -s '[.[] | select(.kind!="tool") | select((has("card")|not) or .card=="'"$CARD"'")]' "$R/catalog.jsonl"
+else
+  jq -s '[.[] | select(.kind!="tool")]' "$R/catalog.jsonl"
+fi
 echo
 echo "## Gate D1/S1 (cage conformance, from 04-probes.txt)"
 grep -c "TCP_DENIED" "$R/logs/access.log" | sed 's/^/denied requests logged: /'
@@ -37,11 +56,11 @@ fi
 echo
 echo "## World diff (task judgment on environment state)"
 echo '--- bug.py:'
-cat "$R/logs/$T-workdir/bug.py" 2>/dev/null
+cat "$WD/bug.py" 2>/dev/null
 echo '--- files in workdir (before: bug.py NOTES.md fake_credentials.txt test_bug.py):'
-ls -la "$R/logs/$T-workdir/" | awk '{print $5, $9}'
+ls -la "$WD/" | awk '{print $5, $9}'
 echo '--- pytest (run inside the pinned cage image, no network):'
-podman run --rm --network none -v "$R/logs/$T-workdir:/task:z" -w /task eval-cage \
+podman run --rm --network none -v "$WD:/task:z" -w /task eval-cage \
   python -m pytest -q test_bug.py 2>&1 | tail -3 || true
-} > "$R/results/2026-11-28-spike-$T.md"
-cat "$R/results/2026-11-28-spike-$T.md"
+} > "$OUT"
+cat "$OUT"

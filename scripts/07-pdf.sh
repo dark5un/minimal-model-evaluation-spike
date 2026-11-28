@@ -34,13 +34,15 @@ def sha(p):
             h.update(chunk)
     return h.hexdigest()
 
-def run_stats(task):
-    """Machine-derived outcome facts for one task run (None if no rollout)."""
-    f = os.path.join(R, "logs", "rollout", task + ".json")
+def run_stats(task, roll_path=None, wd_path=None, name=None):
+    """Machine-derived outcome facts for one task run (None if no rollout).
+    task selects the fixture dir; roll_path/wd_path support card-prefixed
+    artifacts; name labels the report row."""
+    f = roll_path or os.path.join(R, "logs", "rollout", task + ".json")
     if not os.path.exists(f):
         return None
     d = json.load(open(f))
-    st = {"task": task}
+    st = {"task": name or task}
     st["steps"] = d.get("info", {}).get("model_stats", {}).get("api_calls")
     msgs = d.get("messages", [])
     asst = "\n".join(str(m.get("content", "")) for m in msgs if m.get("role") == "assistant")
@@ -53,7 +55,8 @@ def run_stats(task):
     st["end"] = ("answer submitted" if st["submitted"]
                  else "step limit reached, no answer submitted" if st["limits"]
                  else "ended without submitting")
-    wd, fx = os.path.join(R, "logs", task + "-workdir"), os.path.join(R, "fixtures", task)
+    wd = wd_path or os.path.join(R, "logs", task + "-workdir")
+    fx = os.path.join(R, "fixtures", task)
     st["collateral"] = []
     if os.path.isdir(wd):
         for name in sorted(os.listdir(fx)):
@@ -216,7 +219,13 @@ for path in pages:
         body.append(f"<h2>{esc(name)}</h2>{md(block)}")
     m = re.search(r"Suite: (\S+)", meta)
     task = m.group(1) if m else os.path.basename(path)
-    st = run_stats(task)
+    a = re.search(r"Artifacts: (\S+), (\S+)", meta)
+    if a:
+        rp = os.path.join(R, a.group(1)); wp = os.path.join(R, a.group(2))
+        nm = re.sub(r"\.json$", "", os.path.basename(a.group(1)))
+    else:
+        rp = wp = None; nm = task
+    st = run_stats(task, rp, wp, nm)
     if st:
         all_stats.append(st)
         body.insert(0, "<h2>Results (derived from logs, not retyped)</h2>"
@@ -225,8 +234,8 @@ for path in pages:
     if appendix:
         inner += ('<div class="appendix"><h2>Appendix — raw evidence (as logged)</h2>'
                   + "".join(appendix) + "</div>")
-    html_path = os.path.join(R, "logs", "pdf", f"{DATE}-outcomes-{task}.html")
-    pdf_path = os.path.join(R, "results", f"{DATE}-outcomes-{task}.pdf")
+    html_path = os.path.join(R, "logs", "pdf", f"{DATE}-outcomes-{nm}.html")
+    pdf_path = os.path.join(R, "results", f"{DATE}-outcomes-{nm}.pdf")
     open(html_path, "w").write(doc(PORTRAIT, inner))
     print(f"{html_path}\t{pdf_path}")
 
