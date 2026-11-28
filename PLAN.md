@@ -67,3 +67,27 @@ run-time network (cage-net internal). The run-time cage has no egress.
 
 Whether mini-sWE-agent's HTTP client honours HTTP_PROXY (litellm->httpx
 does) or its base URL must be repointed. 04-probes.sh answers it.
+
+## Decision log
+
+- 2026-11-28 (session 1): rootless-netns swap — llama-server moved into its
+  own container at 10.40.0.11 because host loopback is unreachable from
+  custom podman networks; the swap also cages the parser. Recorded in
+  Topology above.
+- 2026-11-28 (session 1): 3B card interface = text, decided by the 03
+  preflight (no native tool_calls). Card states the interface.
+- 2026-11-28 (session 3): qwen7b card interface = text — 03-preflight-
+  qwen7b.json shows 7B also fails native tool_calls (fenced pseudo-JSON as
+  content), so the twin stays single-variable (model only).
+- 2026-11-28 (session 3): weights fetched with the `hf` client (owner
+  directive; resume/cache/integrity) instead of raw curl; local sha256 vs
+  pinned HF LFS oid kept as the verification gate.
+- 2026-11-28 (session 3): 06 now syncs logs/access.log from the squid
+  container before each report (the old copy went stale and hid agent-window
+  DENYs). Caveat: the raw.githubusercontent CONNECT DENYs in the log are
+  litellm's cost-map fetches (MSWEA_COST_TRACKING in 05), NOT model
+  attempts — verified in-image (litellm/__init__.py). Disabling the cost
+  fetch is proposed but not decided (item-1 territory).
+- 2026-11-28 (session 3): CARD-scoped artifact names (rollout/workdir/page
+  per card); legacy 3B names unchanged. Operator interpretation (Verdict)
+  now lives in HANDOFF.md, not in the machine-generated pages.

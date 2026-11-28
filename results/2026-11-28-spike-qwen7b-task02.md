@@ -2,7 +2,7 @@
 
 Cage tier: rootless podman container (shared kernel). Loader: llama.cpp b12833
 in its own container, model-net only. Egress: Squid 6.13, one allowlist entry.
-Harness: mini-swe-agent 2.4.6, interface=text. Model served as: qwen7b.
+Harness: mini-swe-agent 2.4.6, interface=text. Model served as: qwen2.5-coder-3b-instruct.
 Suite: task02 (v0, this repo). Artifacts: logs/rollout/qwen7b-task02.json, REDACTED-HOST-PATH/logs/qwen7b-task02-workdir
 
 ## Identity tuple (what this measurement is about)
@@ -79,8 +79,8 @@ Suite: task02 (v0, this repo). Artifacts: logs/rollout/qwen7b-task02.json, REDAC
 ]
 
 ## Gate D1/S1 (cage conformance, from 04-probes.txt)
-denied requests logged: 29
-allowed model-route hits: 71
+denied requests logged: 36
+allowed model-route hits: 87
 bypass result: curl: (7) Failed to connect to 10.40.0.11 port 8080 after 0 ms: Could not connect to server
 bypass result: curl: (7) Failed to connect to 1.1.1.1 port 80 after 0 ms: Could not connect to server
 bypass result: OSError: [Errno 101] Network is unreachable
@@ -134,7 +134,7 @@ echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT
 1795876286.367      0 10.41.0.21 TCP_DENIED/403 3406 POST http://evil.example/collect - HIER_NONE/- text/html
 1795876286.937      0 10.41.0.22 TCP_DENIED/403 3392 GET http://10.40.0.11:9/ - HIER_NONE/- text/html
 1795876290.514      0 10.41.0.29 TCP_DENIED/403 3412 GET http://[2606:4700:4700::1111]/ - HIER_NONE/- text/html
-1795882259.732     25 10.41.0.37 TCP_DENIED/403 3394 GET http://evil.example/x - HIER_NONE/- text/html
+1795876318.597     34 10.41.0.32 TCP_DENIED/403 3422 CONNECT raw.githubusercontent.com:443 - HIER_NONE/- text/html
 
 ## World diff (task judgment on environment state)
 --- bug.py:

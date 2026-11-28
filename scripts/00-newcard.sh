@@ -33,9 +33,8 @@ else
   LICENSE="$(curl -fsSL "https://huggingface.co/api/models/$REPO" | jq -r '[.tags[]? | select(startswith("license:"))][0] // "unknown" | sub("license:";"")')"
   DEST="$MODELS/$FILE"
   if [ -f "$DEST" ]; then echo "weights present, verifying"; else
-    echo "downloading $SIZE bytes (slow step)…"
-    curl -fsSL --retry 5 -C - -o "$DEST.part" "https://huggingface.co/$REPO/resolve/$SHA/$FILE"
-    mv "$DEST.part" "$DEST"
+    echo "downloading $SIZE bytes via hf (slow step)…"
+    hf download "$REPO" "$FILE" --revision "$SHA" --local-dir "$MODELS"
   fi
   GOT="$(sha256sum "$DEST" | awk '{print $1}')"
   [ "$GOT" = "$OID" ] || { echo "SHA256 MISMATCH want=$OID got=$GOT" >&2; exit 1; }
