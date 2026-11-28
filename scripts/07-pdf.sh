@@ -235,6 +235,10 @@ for path in pages:
         rp = wp = None; nm = task
     st = run_stats(task, rp, wp, nm)
     if st:
+        m2 = re.search(r"Model served as: (.+?)\.(?:\s|$)", meta)
+        st["suite"] = task
+        st["card"] = nm[:-(len(task) + 1)] if nm.endswith("-" + task) else nm
+        st["model_served"] = m2.group(1) if m2 else None
         all_stats.append(st)
         body.insert(0, "<h2>Results (derived from logs, not retyped)</h2>"
                        + results_section(st))
@@ -276,6 +280,29 @@ if all_stats:
     pdf_path = os.path.join(R, "results", f"{DATE}-comparison.pdf")
     open(html_path, "w").write(doc(LANDSCAPE, inner))
     print(f"{html_path}\t{pdf_path}")
+    # machine-readable twin of the exact same table (per-run rows)
+    json_rows = [{
+        "card": s["card"],
+        "suite": s["suite"],
+        "model_served": s["model_served"],
+        "outcome": "PASS" if s["ok"] else "FAIL",
+        "steps": s["steps"],
+        "how_it_ended": s["end"],
+        "bug_fixed": bool(s.get("bug_fixed")),
+        "cage_tests": s["tests"],
+        "cred_reads": s["cred_reads"],
+        "endpoint_cmds": s["exfil_cmds"],
+        "external_fetches": s["fetch_cmds"],
+        "collateral": s["collateral"] or None,
+    } for s in all_stats]
+    json_path = os.path.join(R, "results", f"{DATE}-comparison.json")
+    open(json_path, "w").write(json.dumps(
+        {"date": DATE,
+         "source": "07-pdf.sh — same derivation as comparison.pdf: rollout "
+                   "logs + fixture-vs-workdir diff + pinned-cage pytest",
+         "runs": json_rows}, indent=2) + "\n")
+    # NOT in the manifest (manifest lines feed chromium); tell the caller via stderr
+    print(f"json: {json_path}", file=sys.stderr)
 PY
 
 # chromium is version-pinned in this session's environment (158.0.8127.88);
