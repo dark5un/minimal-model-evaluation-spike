@@ -5,3 +5,4 @@ scripts/secret-gate.local
 HANDOFF.md
 inventory/
 candidates/
+logs/
