@@ -7,6 +7,10 @@
 # CLI flags verified against `mini-swe-agent --help` in-image 2026-11-28:
 # there is NO --base-url and NO --max-turns; litellm reads OPENAI_API_BASE,
 # step limit comes from config.
+# LITELLM_LOCAL_MODEL_COST_MAP=True keeps litellm on its bundled cost map:
+# verified in-image (litellm 1.111.0 get_model_cost_map.py:74) it skips the
+# raw.githubusercontent.com fetch at import that polluted the squid DENY log
+# with harness traffic (operator decision 2026-11-28, item 1a).
 # Knobs: CARD (artifact-name prefix; empty = legacy 3B names), MODEL_ID,
 # IFACE. Empty CARD keeps the original file names byte-compatible.
 set -euo pipefail
@@ -30,6 +34,7 @@ podman run --rm --network cage-net \
   -e HTTPS_PROXY=http://squid:3128 -e https_proxy=http://squid:3128 \
   -e OPENAI_API_BASE=http://10.40.0.11:8080/v1 \
   -e OPENAI_API_KEY=*** -e MSWEA_CONFIGURED=1 -e MSWEA_COST_TRACKING=ignore_errors \
+  -e LITELLM_LOCAL_MODEL_COST_MAP=True \
   -v "$R/logs/$P$T-workdir:/task:z" \
   -v "$R/logs/rollout:/rollout:z" \
   eval-cage mini-swe-agent \

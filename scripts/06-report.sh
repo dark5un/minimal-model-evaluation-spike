@@ -28,7 +28,7 @@ echo
 echo "Cage tier: rootless podman container (shared kernel). Loader: llama.cpp b12833"
 echo "in its own container, model-net only. Egress: Squid 6.13, one allowlist entry."
 echo "Harness: mini-swe-agent 2.4.6, interface=$IFACE. Model served as: $MODEL_ID."
-echo "Suite: $T (v0, this repo). Artifacts: logs/rollout/$(basename "$ROLL"), $WD"
+echo "Suite: $T (v0, this repo). Artifacts: logs/rollout/$(basename "$ROLL"), ${WD#$R/}"
 echo
 echo "## Identity tuple (what this measurement is about)"
 # kind=tool entries (e.g. report-render deps) are excluded: they describe
