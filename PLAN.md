@@ -3,7 +3,9 @@
 Date: 2026-11-28. Host: Framework 13 (Ryzen AI 9 HX 370, 24c, 93GB RAM,
 no discrete GPU; Arch; podman 6.2.1). Method: PROPOSAL.md pass 3, with
 Lima replaced by podman (host is Linux; the cage tier is recorded on the
-card exactly as required).
+card exactly as required). Labels (run, task, twin, card, contact, axis…)
+are defined in GLOSSARY.md — the binding vocabulary for every artifact
+and report in this repo.
 
 ## Bill of materials — everything verified live on 2026-11-28
 
