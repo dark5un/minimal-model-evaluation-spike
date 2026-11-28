@@ -12,7 +12,7 @@ CARD="${CARD:?03: CARD (card token) is required — evidence files are keyed by 
 OUT="$R/logs/03-preflight-response-$CARD.json"
 podman run --rm --network cage-net \
   -e HTTP_PROXY=http://squid:3128 -e http_proxy=http://squid:3128 \
-  eval-cage curl -s -m 60 http://10.40.0.11:8080/v1/chat/completions \
+  eval-cage curl -s -m 300 http://10.40.0.11:8080/v1/chat/completions \
   -H 'Content-Type: application/json' -d '{
   "model": "'"$MODEL_ID"'",
   "messages": [{"role": "user", "content": "What is 25 times 4? Use the calculator tool."}],
