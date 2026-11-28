@@ -3,3 +3,5 @@ __pycache__/
 .venv/
 scripts/secret-gate.local
 HANDOFF.md
+inventory/
+candidates/

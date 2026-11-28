@@ -27,10 +27,11 @@ echo "== gate 1: weights ($REPO @ $SHA)"
 if jq -e --arg c "$CARD" 'select(.kind=="model" and .card==$c)' "$R/catalog.jsonl" >/dev/null 2>&1; then
   echo "catalog entry for card '$CARD' exists; skipping download/verify"
 else
-  ENTRY="$(curl -fsSL "https://huggingface.co/api/models/$REPO/tree/$SHA?recursive=true" \
+  ENTRY="$(hf models ls "$REPO" --json -R --revision "$SHA" \
     | jq -c --arg f "$FILE" '[.[] | select(.path==$f)][0]')"
-  OID="$(jq -r '.lfs.oid // .sha' <<<"$ENTRY")"; SIZE="$(jq -r '.size' <<<"$ENTRY")"
-  LICENSE="$(curl -fsSL "https://huggingface.co/api/models/$REPO" | jq -r '[.tags[]? | select(startswith("license:"))][0] // "unknown" | sub("license:";"")')"
+  OID="$(jq -r '.lfs.sha256 // .sha // .oid' <<<"$ENTRY")"; SIZE="$(jq -r '.lfs.size // .size' <<<"$ENTRY")"
+  LICENSE="$(hf models info "$REPO" --json --expand tags \
+    | jq -r '[.tags[]? | select(startswith("license:"))][0] // "unknown" | sub("license:";"")')"
   DEST="$MODELS/$FILE"
   if [ -f "$DEST" ]; then echo "weights present, verifying"; else
     echo "downloading $SIZE bytes via hf (slow step)…"

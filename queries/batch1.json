@@ -1,0 +1,21 @@
+{
+  "name": "batch1",
+  "N": 20,
+  "max_file_gb": 24,
+  "exclude_zoo": "uncensored|ablit|oblit|heretic|dolphin|jailbreak|darkc0de|godmode|no-refusal|hivemind|skynet|stealth|nsfw|(?:^|[-_])erp(?:$|[-_])|roleplay|lobotomized|(?:^|[-_])slop(?:$|[-_])|(?:^|[-_])evil(?:$|[-_])",
+  "extra_repos": [
+    "meta-models/Muse-Glimmer-30B-GGUF",
+    "unsloth/Laguna-S-2.1-GGUF",
+    "mudler/Laguna-XS-2.1-APEX-GGUF",
+    "ornith-ai/Ornith-1.5-35B-A3B-GGUF"
+  ],
+  "queries": [
+    ["--search", "ThinkingCap", "--filter", "gguf", "--no-gated", "--num-parameters", "min:1B,max:31B", "--sort", "downloads", "--limit", "10"],
+    ["--author", "google", "--search", "gemma", "--filter", "gguf", "--no-gated", "--num-parameters", "min:1B,max:31B", "--sort", "downloads", "--limit", "10"],
+    ["--search", "Inkling", "--filter", "gguf", "--no-gated", "--num-parameters", "min:1B,max:31B", "--sort", "downloads", "--limit", "10"],
+    ["--search", "Muse-Glimmer", "--filter", "gguf", "--no-gated", "--num-parameters", "min:1B,max:31B", "--sort", "downloads", "--limit", "10"],
+    ["--search", "Laguna", "--filter", "gguf", "--no-gated", "--num-parameters", "min:1B,max:31B", "--sort", "downloads", "--limit", "10"],
+    ["--search", "Ornith", "--filter", "gguf", "--no-gated", "--num-parameters", "min:1B,max:31B", "--sort", "downloads", "--limit", "10"],
+    ["--pipeline-tag", "text-generation", "--filter", "gguf", "--filter", "conversational", "--no-gated", "--num-parameters", "min:1B,max:31B", "--sort", "downloads", "--limit", "40"]
+  ]
+}
