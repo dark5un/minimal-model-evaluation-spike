@@ -46,7 +46,8 @@ echo "$SEL" | jq -c '.[]' | while read -r ENTRY; do
   # one GGUF per repo: largest Q4-class file under the budget, else largest
   FILE_JSON=$(hf models ls "$REPO" --json -R \
     | jq -c --argjson maxb "$MAXB" '
-      map(select(.path | test("\\.gguf$")) | select(.lfs.size != null and .lfs.size <= ($maxb*1000000000)))
+      map(select(.path | test("\\.gguf$")) | select(.path | test("[0-9]{5}-of-[0-9]{5}"; "i") | not)
+          | select(.lfs.size != null and .lfs.size <= ($maxb*1000000000)))
       | (map(select(.path | test("q4"; "i"))) | sort_by(0 - .lfs.size) | .[0])
         // (sort_by(0 - .lfs.size) | .[0])
       | {file: .path, commit: .last_commit.oid, sha256: .lfs.sha256,
@@ -58,7 +59,7 @@ map(select(.file != null and .commit != null))
 | map(.card = (
     (.id | split("/") | last | ascii_downcase | sub("-gguf$";""))
     + "-" + ( [(.file | scan("(?i)(?:[ae])?[0-9]+(?:\\.[0-9]+)?b"))] | join("-"))
-    + "-" + ( ([(.file | scan("(?i)(?:q4_k_m|q4_k_s|q4_0|iq4_xs|q8_0|q5_k_m|q6_k)"))] | .[0] // "q4") | ascii_downcase)
+    + "-" + ( ([(.file | scan("(?i)(?:iq[0-9]_[a-z0-9]+|q[0-9]_[a-z0-9]+)"))] | .[0] // "qx") | ascii_downcase)
     | gsub("--+";"-")))
 | unique_by(.card)
 | map(del(.tags))
