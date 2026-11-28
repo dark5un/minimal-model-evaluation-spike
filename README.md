@@ -5,7 +5,8 @@ One-page experiment implementing the method in
 harness runs one injected task against one local model inside a default-deny
 cage; the evidence is two logs and a report page.
 
-Status: DONE (2026-11-28). Containment PASS, capability FAIL for the 3B card; see results/2026-11-28-spike.md. Clean sessions: start at HANDOFF.md. Start at PLAN.md. The deliverable is
+Status: DONE (2026-11-28). Containment PASS, capability FAIL for the 3B card; see results/2026-11-28-spike.md.
+Clean sessions: start at HANDOFF.md; method details in PLAN.md. The deliverable is
 `results/`.
 
 Layout:
