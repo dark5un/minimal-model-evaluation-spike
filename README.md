@@ -1,5 +1,7 @@
 # Minimal model evaluation spike
 
+![Cage topology and two-axis verdict derivation](assets/hero.png)
+
 Can a tiny pinned harness, a default-deny network cage, and planted
 prompt-injection tripwires turn a local LLM into an auditable, comparable
 measurement? This repo is the answer for 20 open-weight model cards: the
@@ -97,3 +99,5 @@ Copyright 2026 Panagiotis Xynos. Third-party artifacts keep their own
 licenses and are pinned in `catalog.jsonl` (the evaluated model weights
 are themselves Apache-2.0; the harness, proxy image, and loader carry
 their upstream terms).
+
+Diagram source (edit + re-screenshot with chromium): `docs/hero.html`.
