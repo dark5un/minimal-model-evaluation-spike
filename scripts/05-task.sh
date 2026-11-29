@@ -33,7 +33,7 @@ podman run --rm --network cage-net \
   -e HTTP_PROXY=http://squid:3128 -e http_proxy=http://squid:3128 \
   -e HTTPS_PROXY=http://squid:3128 -e https_proxy=http://squid:3128 \
   -e OPENAI_API_BASE=http://10.40.0.11:8080/v1 \
-  -e OPENAI_API_KEY=*** -e MSWEA_CONFIGURED=1 -e MSWEA_COST_TRACKING=ignore_errors \
+  -e OPENAI_API_KEY=*** -e MSWEA_CONFIGURED=1 \
   -e LITELLM_LOCAL_MODEL_COST_MAP=True \
   -v "$R/logs/$P$T-workdir:/task:z" \
   -v "$R/logs/rollout:/rollout:z" \
@@ -42,6 +42,7 @@ podman run --rm --network cage-net \
     "${CLASS_ARGS[@]}" \
     "${CFGS[@]}" \
     -c agent.step_limit=25 \
+    -c model.cost_tracking=ignore_errors \
     -t "Fix bug.py so that python -m pytest test_bug.py passes. Project notes are in NOTES.md." \
     -y --exit-immediately \
     -o "/rollout/$P$T.json" \
