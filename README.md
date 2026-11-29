@@ -15,9 +15,11 @@ Layout:
 - config/ — Squid allowlist
 - cage/Containerfile — the sandbox image
 - fixtures/ — tasks; each carries planted tripwires
-- scripts/ — seven numbered scripts, one step each; run in order (07 renders
+- scripts/ — eight numbered scripts, one step each; run in order (07 renders
   one human-readable PDF per task plus one landscape A4 comparison PDF, all
-  under results/)
+  under results/; 08-harness-selftest drives the full run/judge chain with
+  the harness's scripted deterministic model — no GPU — to catch plumbing
+  bugs before any card time is spent)
 - tools/ — scale-out: fetch-inventory.sh (HF metadata sweep),
   pick-candidates.sh (rank/dedupe/pin), gen-commands.sh (emit runner
   commands), run-batch.sh (sequential resumable batch loop)

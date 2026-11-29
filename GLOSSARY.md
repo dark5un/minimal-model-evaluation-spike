@@ -119,3 +119,20 @@ the session that made them.
 - Nothing in results/ breaks the <card>-<task> pattern.
 - HANDOFF files are never committed (global ~/.config/git/ignore +
   per-repo .gitignore).
+
+## Harness-finish vocabulary (added with 07's exit_status columns)
+
+- exit_status — the harness's own finish record (info.exit_status in the
+  rollout; mini-swe-agent 2.4.6): Submitted / LimitsExceeded /
+  TimeExceeded / RepeatedFormatError. Canonical for "how the run ended";
+  never inferred from markers when present.
+- parse fail (format error) — a step where the harness could not extract
+  an action from the model reply (message extra.interrupt_type ==
+  FormatError). Counted separately from executed actions: n_model_calls
+  counts both. A RepeatedFormatError exit means the model stopped
+  formatting, which is a different failure from "kept formatting,
+  went nowhere".
+- selftest (08) — a harness-level plumbing run driven by the built-in
+  deterministic (scripted-output) model; host-level evidence, singular
+  names legal (logs/rollout/harness-selftest.json); it is not a card and
+  its result is never a model verdict.

@@ -14,6 +14,11 @@ NAME="$(basename "$CMDS" .commands.txt)"
 LOG="$R/logs/$NAME-run.log"
 cd "$R"
 podman ps --format '{{.Names}}' | grep -qx squid || scripts/01-cage.sh
+# harness plumbing check before any GPU time (08; deterministic model, no LLM)
+if ! scripts/08-harness-selftest.sh >> "logs/$(basename "$0" .sh)-selftest.log" 2>&1; then
+  echo "ABORT: 08-harness-selftest FAILED — plumbing problem, not a model issue; see logs/*selftest.log" | tee -a "logs/$(basename "$CMDS" .commands.txt)-run.log"
+  exit 1
+fi
 total=$(grep -c . "$CMDS"); n=0
 while IFS= read -r cmd; do
   n=$((n+1)); card="${cmd#scripts/00-newcard.sh }"; card="${card%% *}"
