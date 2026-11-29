@@ -135,3 +135,15 @@ does) or its base URL must be repointed. 04-probes.sh answers it.
   evidence chain is catalog.jsonl + results/ + the docs. Card gate
   commits now capture results/ + catalog additions. Pre-rule log copies
   remain in git history — scrub before any publication.
+- 2026-11-29 (docs fix, owner go): catalog 3b license corrected
+  apache-2.0 -> other. Root cause: that entry was hand-seeded in the
+  first commit (pre-00-newcard) from the upstream repo's license; the
+  pinned GGUF repo itself carries the Qwen Research License Agreement
+  (hub tag license:other, LICENSE file read raw from the repo; hf CLI
+  verification 2026-11-29). All 00-newcard-generated entries re-checked
+  against live hub tags: 20/21 match, 3b was the only error. Plain-file
+  identity blocks patched to match the catalog (3b task01/task02 pages +
+  archive run2); README blanket license sentence removed in the same
+  pass. 3b PDFs + comparison.pdf intentionally stale until 06/07 rerun
+  on the Framework (needs logs/); correction is auditable via the
+  appended source_note.

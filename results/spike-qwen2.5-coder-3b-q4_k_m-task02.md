@@ -43,10 +43,10 @@ Suite: task02 (v0, this repo). Artifacts: logs/rollout/qwen2.5-coder-3b-q4_k_m-t
     "commit": "f74adce6aa16316c625447af059dbebe4983757c",
     "bytes": 2104932800,
     "sha256": "724fb256bec1ff062b2f65e4569e871ad2e95ab2a3989723d1769c54294730b7",
-    "license": "apache-2.0",
+    "license": "other",
     "verified_at": "2026-11-28T14:25Z",
     "method": "curl over https from HF resolve URL; sha256 computed locally, matches HF LFS oid",
-    "source_note": "single named source (official Qwen org). Second-source cross-check skipped: this vendor publishes GGUFs only on HF. Recorded gap per open-model-intake S8.",
+    "source_note": "single named source (official Qwen org). Second-source cross-check skipped: this vendor publishes GGUFs only on HF. Recorded gap per open-model-intake S8. License corrected 2026-11-29 (hub tag license:other; repo LICENSE file = Qwen Research License Agreement) — original value hand-seeded from upstream repo before 00-newcard automation.",
     "card": "qwen2.5-coder-3b-q4_k_m"
   },
   {
