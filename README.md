@@ -111,4 +111,7 @@ Weights and loader binaries stay out of git, under
 
 The repo (scripts, fixtures, plans, reports): Apache-2.0, see LICENSE.
 Copyright 2026 Panagiotis Xynos. Third-party pieces keep their own licenses.
-The evaluated model weights happen to be Apache-2.0 as well.
+The model weights are not carried in this repo, and their licenses are not
+uniform: the pinned Hugging Face repos span Apache-2.0, MIT, Qwen-research,
+and other terms. Each card names its exact repo, file, and commit in
+catalog.jsonl.
