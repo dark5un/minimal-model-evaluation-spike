@@ -43,7 +43,9 @@ run-time network (cage-net internal). The run-time cage has no egress.
 ## Steps and gates (scripts, in order)
 
 1. `01-cage.sh` — networks, squid container up, cage image built.
-1b. file gate (inside `00-newcard.sh`, after weights, before serve) —
+1b. file gate (`scripts/1b-file-gate.sh` — single implementation, called
+    by `00-newcard.sh` at the same point, and by the `--verify-only`
+    re-verification step):
     `tools/gguf-file-gate.py`, four gating checks: magic bytes; exact
     envelope (no stray bytes after the tensors, zero padding); template
     compared byte-for-byte against the operator-PINNED upstream
@@ -117,6 +119,20 @@ does) or its base URL must be repointed. 04-probes.sh answers it.
   critical step (docs, gate tool + selftests, wiring, backfill) before any
   commit; reviewer sees the goal docs, fail-closed, max two fix loops,
   pushes need both reviewer PASS and operator go-ahead.
+- 2026-11-30 (session 3): eval box (Framework 13) reformatted; the 21
+  pinned GGUFs are gone. Backfill of batch1 runs through the SAME
+  predefined step, not a side process: `00-newcard.sh --verify-only
+  <card>` re-runs gates 1 + 1b from catalog pins; gate 1 re-fetches a
+  missing file at the pinned commit and requires local sha ==
+  model-entry sha == LFS oid at that commit, recorded as a dated
+  kind:"re-fetch-verify" entry — the data that binds a backfilled
+  file-gate verdict to the bytes batch1 actually served. Gate 1b now
+  lives in one script (scripts/1b-file-gate.sh) called by 00-newcard,
+  so backfilled entries are shape-identical by construction;
+  --gate-exception now binds to exactly one raised flag ('<substring>
+  :: <why>'), closing the blanket-override hole. Upstream pins remain
+  operator command-line arguments — the file's self-claim is printed
+  only, never used as input; no name-strip guessing machinery.
 - 2026-11-28 (session 3): 7B card (token qwen2.5-coder-7b-q4_k_m) interface = text — 03-preflight-
   qwen2.5-coder-7b-q4_k_m.json shows 7B also fails native tool_calls (fenced pseudo-JSON as
   content), so the twin stays single-variable (model only).

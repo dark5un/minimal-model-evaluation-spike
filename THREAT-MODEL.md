@@ -184,9 +184,13 @@ recorded exception — the label never gets laundered into a plain pass.
 
 The gate also runs over all twenty-one pinned GGUF cards — the twenty
 that were evaluated plus otel-2.0-decision-26b, whose weights are pinned
-and whose file gets the same treatment even though no task ran — as new
-dated catalog entries. It appends — it does not rewrite batch1's evidence
-or reports. Any backfilled failure surfaces as a correction note and an
+and whose file gets the same treatment even though no task ran — via the
+documented step `00-newcard.sh --verify-only <card>` (gates 1 + 1b only,
+sourced from the catalog). Because the original files no longer exist on
+this box, each card first gets a dated re-fetch-verify entry (triple
+hash match at the pinned commit); the file-gate entries themselves are
+also appended. Nothing is rewritten: batch1's evidence and reports stay
+as published. Any backfilled failure surfaces as a correction note and an
 explicit operator decision about re-reporting.
 
 The classifier is a floor, not a ceiling: deliberately split Jinja

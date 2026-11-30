@@ -1,24 +1,33 @@
 #!/usr/bin/env bash
 # 00: run the whole card pipeline in sequence for a NEW model.
 # usage: 00-newcard.sh <card-id> <hf-repo> <gguf-file> <commit-sha> [--interface native|text]
-#        [--upstream <repo>@<sha> | --no-upstream] [--gate-exception <note>]
+#        [--upstream <repo>@<sha> | --no-upstream] [--gate-exception '<substring> :: <why>']
+#   or:  00-newcard.sh --verify-only <card-id> [same gate-1b args]
+#        Re-verify an EXISTING card: gate 1 weights (re-fetch + triple
+#        hash-check if the file is gone) then gate 1b file gate, then stop.
+#        No cage, no serve, no task runs. All pins come from the catalog —
+#        this is the one predefined step for backfill; no second process.
 # Gates in order: weights (pinned+verified+cataloged) -> FILE GATE (content,
-# THREAT-MODEL.md) -> cage re-probe ->
-# serve -> preflight tool-call probe -> task01+task02 twins -> 06 pages ->
-# 07 PDFs. The interface choice is the ONE operator decision this pipeline
-# refuses to make silently: without --interface, 00 runs the preflight probe,
-# prints the evidence, and stops. The file gate refuses similarly: a
-# "review" verdict stops unless --gate-exception <note> records a human
-# decision. Re-runnable: each gate skips work already
-# recorded (catalog entry, existing verified weights).
+# THREAT-MODEL.md) -> cage re-probe -> serve -> preflight tool-call probe ->
+# task01+task02 twins -> 06 pages -> 07 PDFs. The interface choice is the ONE
+# operator decision this pipeline refuses to make silently: without
+# --interface, 00 runs the preflight probe, prints the evidence, and stops.
+# The file gate refuses similarly: a "review" verdict stops unless
+# --gate-exception binds to exactly the one flag under review. Re-runnable:
+# each gate skips work already recorded (catalog entry, verified weights).
 set -euo pipefail
 R="$HOME/workspace/experiments/minimal-model-evaluation-spike"
-CARD="${1:?card-id}"; REPO="${2:?hf-repo}"; FILE="${3:?gguf-file}"; SHA="${4:?commit-sha}"
+MODE=newcard
+if [ "${1:-}" = "--verify-only" ]; then MODE=verify; shift; fi
+CARD="${1:?card-id}"; shift || true
+REPO=""; FILE=""; SHA=""
+if [ "$MODE" = newcard ]; then
+  REPO="${1:?hf-repo}"; FILE="${2:?gguf-file}"; SHA="${3:?commit-sha}"; shift 3 || true
+fi
 IFACE=""
 UPSTREAM=""
 NO_UPSTREAM=0
 GATE_EXC=""
-shift 4 || true
 while [ $# -gt 0 ]; do
   case "$1" in
     --interface) IFACE="$2"; shift 2 ;;
@@ -29,104 +38,108 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -z "$IFACE" ] || [ "$IFACE" = native ] || [ "$IFACE" = text ] || { echo "interface must be native|text" >&2; exit 1; }
+if [ "$MODE" = verify ] && [ -n "$IFACE" ]; then
+  echo "--verify-only takes no --interface (no serve, no task runs)" >&2; exit 1
+fi
 export CARD MODEL_ID="$CARD" IFACE
 P="${CARD}-"
+[ -f "$R/catalog.jsonl" ] || { echo "00: catalog.jsonl missing at $R — run from the canonical repo checkout" >&2; exit 1; }
 
 MODELS="$HOME/.local/share/minimal-model-eval/models"
 
-echo "== gate 1: weights ($REPO @ $SHA)"
-if jq -e --arg c "$CARD" 'select(.kind=="model" and .card==$c)' "$R/catalog.jsonl" >/dev/null 2>&1; then
-  echo "catalog entry for card '$CARD' exists; skipping download/verify"
-else
-  ENTRY="$(hf models ls "$REPO" --json -R --revision "$SHA" \
-    | jq -c --arg f "$FILE" '[.[] | select(.path==$f)][0]')"
-  OID="$(jq -r '.lfs.sha256 // .sha // .oid' <<<"$ENTRY")"; SIZE="$(jq -r '.lfs.size // .size' <<<"$ENTRY")"
-  LICENSE="$(hf models info "$REPO" --json --expand tags \
-    | jq -r '[.tags[]? | select(startswith("license:"))][0] // "unknown" | sub("license:";"")')"
-  DEST="$MODELS/$FILE"
-  if [ -f "$DEST" ]; then echo "weights present, verifying"; else
-    echo "downloading $SIZE bytes via hf (slow step)…"
-    hf download "$REPO" "$FILE" --revision "$SHA" --local-dir "$MODELS"
+gate1_weights() { # args: repo file commit — pins from the CALLER or from the catalog (verify mode)
+  local repo="$1" file="$2" commit="$3"
+  echo "== gate 1: weights ($repo @ ${commit:0:10})"
+  local entry dest got oid mcount
+  mcount="$(jq -s --arg c "$CARD" '[.[]|select(.kind=="model" and .card==$c)]|length' "$R/catalog.jsonl")"
+  { [ "$mcount" = "0" ] || [ "$mcount" = "1" ]; } || { echo "gate 1: $mcount model entries for card '$CARD' — expected 0 (new) or 1 (pinned); duplicates are resolved by a human correction, never by last-one-wins" >&2; exit 1; }
+  entry="$(jq -c --arg c "$CARD" 'select(.kind=="model" and .card==$c)' "$R/catalog.jsonl" | tail -1)"
+  if [ -n "$entry" ]; then
+    # card already pinned by a past session: the recorded sha256 IS the
+    # served-bytes identity. Verify the file on disk against it; if the
+    # box was reformatted, re-fetch at the PINNED commit and require a
+    # triple match (local == catalog entry == LFS oid at that commit),
+    # then record the proof as its own dated entry — data, not narration.
+    dest="$MODELS/$file"; got="$( [ -f "$dest" ] && sha256sum "$dest" | awk '{print $1}' || true )"
+    if [ -n "$got" ] && [ "$got" = "$(jq -r '.sha256' <<<"$entry")" ]; then
+      echo "weights present and hash-match the catalog entry; nothing to do"
+      return 0
+    fi
+    echo "weights missing or mismatched on disk — re-fetching at the pinned commit"
+    oid="$(hf models ls "$repo" --json -R --revision "$commit" \
+           | jq -r --arg f "$file" '[.[] | select(.path==$f)][0] | .lfs.sha256 // .sha // .oid')"
+    [ -n "$oid" ] && [ "$oid" != "null" ] || { echo "GATE1 REFETCH: no LFS oid at pinned commit for $file — bad pin, stopping before download" >&2; exit 1; }
+    hf download "$repo" "$file" --revision "$commit" --local-dir "$MODELS"
+    got="$(sha256sum "$MODELS/$file" | awk '{print $1}')"
+    [ "$got" = "$(jq -r '.sha256' <<<"$entry")" ] || { echo "GATE1 REFETCH: local sha != catalog entry sha" >&2; exit 1; }
+    [ "$got" = "$oid" ] || { echo "GATE1 REFETCH: local sha != LFS oid at pinned commit" >&2; exit 1; }
+    jq -nc --arg c "$CARD" --arg repo "$repo" --arg f "$file" --arg cm "$commit" --arg sha "$got" \
+       '{kind:"re-fetch-verify",card:$c,repo:$repo,file:$f,commit:$cm,sha256:$sha,
+         verified_at:(now|strftime("%Y-%m-%dT%H:%MZ")),
+         method:"hf download at pinned commit; local sha256 == catalog model-entry sha256 == LFS oid at pinned commit (triple match): bytes proven identical to those the card served",
+         source_note:"box reformatted 2026-11-30; this entry binds later file-gate verdicts to the original served bytes"}' >> "$R/catalog.jsonl"
+    echo "re-fetch-verify entry appended"
+    return 0
   fi
-  GOT="$(sha256sum "$DEST" | awk '{print $1}')"
-  [ "$GOT" = "$OID" ] || { echo "SHA256 MISMATCH want=$OID got=$GOT" >&2; exit 1; }
-  jq -nc --arg c "$CARD" --arg name "$REPO" --arg f "$FILE" --arg s "$SHA" --argjson b "$SIZE" \
-     --arg sha "$GOT" --arg lic "$LICENSE" '{kind:"model",card:$c,name:$name,file:$f,repo:$name,commit:$s,
+  # new card: full pin-and-record path
+  local size lic
+  entry="$(hf models ls "$repo" --json -R --revision "$commit" \
+    | jq -c --arg f "$file" '[.[] | select(.path==$f)][0]')"
+  oid="$(jq -r '.lfs.sha256 // .sha // .oid' <<<"$entry")"; size="$(jq -r '.lfs.size // .size' <<<"$entry")"
+  lic="$(hf models info "$repo" --json --expand tags \
+    | jq -r '[.tags[]? | select(startswith("license:"))][0] // "unknown" | sub("license:";"")')"
+  dest="$MODELS/$file"
+  if [ -f "$dest" ]; then echo "weights present, verifying"; else
+    echo "downloading $size bytes via hf (slow step)…"
+    hf download "$repo" "$file" --revision "$commit" --local-dir "$MODELS"
+  fi
+  got="$(sha256sum "$dest" | awk '{print $1}')"
+  [ "$got" = "$oid" ] || { echo "SHA256 MISMATCH want=$oid got=$got" >&2; exit 1; }
+  jq -nc --arg c "$CARD" --arg name "$repo" --arg f "$file" --arg s "$commit" --argjson b "$size" \
+     --arg sha "$got" --arg lic "$lic" '{kind:"model",card:$c,name:$name,file:$f,repo:$name,commit:$s,
      bytes:$b,sha256:$sha,license:$lic,verified_at:(now|strftime("%Y-%m-%dT%H:%MZ")),
      method:"curl over https from HF resolve URL at pinned commit; sha256 computed locally, matches HF LFS oid",
      source_note:"single named source (official org)"}' >> "$R/catalog.jsonl"
   echo "catalog entry appended"
+}
+
+run1b() { # one implementation: scripts/1b-file-gate.sh (00-newcard and backfill share it)
+  local UARGS=()
+  [ "$NO_UPSTREAM" = 1 ] && UARGS+=(--no-upstream)
+  [ -n "$UPSTREAM" ] && UARGS+=(--upstream "$UPSTREAM")
+  [ -n "$GATE_EXC" ] && UARGS+=(--gate-exception "$GATE_EXC")
+  echo "== gate 1b: file gate (content check, single impl: scripts/1b-file-gate.sh)"
+  "$R/scripts/1b-file-gate.sh" "$CARD" ${UARGS[@]+"${UARGS[@]}"}
+}
+
+if [ "$MODE" = verify ]; then
+  mvcount="$(jq -s --arg c "$CARD" '[.[]|select(.kind=="model" and .card==$c)]|length' "$R/catalog.jsonl")"
+  [ "$mvcount" = "1" ] || { echo "--verify-only: expected exactly one model entry for card '$CARD', found $mvcount" >&2; exit 1; }
+  entry="$(jq -c --arg c "$CARD" 'select(.kind=="model" and .card==$c)' "$R/catalog.jsonl" | tail -1)"
+  [ -n "$entry" ] || { echo "--verify-only: no model catalog entry for card '$CARD'" >&2; exit 1; }
+  gate1_weights "$(jq -r '.repo' <<<"$entry")" "$(jq -r '.file' <<<"$entry")" "$(jq -r '.commit' <<<"$entry")"
+  run1b
+  echo "== verify-only done: gates 1 + 1b recorded for '$CARD' (no serve, no tasks)"
+  exit 0
 fi
 
-echo "== gate 1b: file gate (content of the pinned GGUF, THREAT-MODEL.md)"
-if jq -e --arg c "$CARD" 'select(.kind=="file-gate" and .card==$c)' "$R/catalog.jsonl" >/dev/null 2>&1; then
-  echo "file-gate entry for card '$CARD' exists; skipping"
-else
-  mkdir -p "$R/logs"
-  GOUT="$R/logs/1b-file-gate-$CARD.json"
-  FG=("$R/tools/gguf-file-gate.py" "$MODELS/$FILE")
-  UPGIT=""; RTOK=""; RJIN=""
-  if [ "$NO_UPSTREAM" = 1 ]; then
-    echo "-- mode: --no-upstream: structural checks + classifier only; card records upstream:none (explicit --no-upstream) = lineage: unverified"
-  else
-    [ -n "$UPSTREAM" ] || { echo "gate 1b: need --upstream <repo>@<sha> OR explicit --no-upstream. Refusing to guess: the GGUF's own origin claim is attacker-writable." >&2; exit 1; }
-    UP_REPO="${UPSTREAM%@*}"; UP_SHA="${UPSTREAM#*@}"
-    [[ "$UP_SHA" =~ ^[0-9a-f]{7,40}$ ]] || { echo "gate 1b: --upstream sha must be a commit hash (hex 7-40), got '$UP_SHA' — branch names would silently drift the pin" >&2; exit 1; }
-    [ -n "$UP_REPO" ] && [ "$UP_REPO" != "$UPSTREAM" ] || { echo "gate 1b: --upstream must be repo@sha" >&2; exit 1; }
-    REFS="$HOME/.local/share/minimal-model-eval/refs/$UP_REPO@$UP_SHA"
-    mkdir -p "$REFS"
-    for F in tokenizer_config.json chat_template.jinja; do
-      [ -s "$REFS/$F" ] || curl -sfL "https://huggingface.co/$UP_REPO/resolve/$UP_SHA/$F" -o "$REFS/$F" || rm -f "$REFS/$F"
-    done
-    [ -s "$REFS/tokenizer_config.json" ] || [ -s "$REFS/chat_template.jinja" ] || \
-      { echo "gate 1b: refs fetch FAILED for $UPSTREAM — a declared-but-unfetchable upstream stops the card; --no-upstream is a decision, never a fallback" >&2; exit 1; }
-    RTOK="$( [ -s "$REFS/tokenizer_config.json" ] && sha256sum "$REFS/tokenizer_config.json" | awk '{print $1}' || true )"
-    RJIN="$( [ -s "$REFS/chat_template.jinja" ] && sha256sum "$REFS/chat_template.jinja" | awk '{print $1}' || true )"
-    FG+=(--refs "$REFS" --upstream "$UPSTREAM")
-    UPGIT="$UPSTREAM"
+# newcard mode, card already pinned: the CLI identity must equal the
+# catalog entry's — per GLOSSARY any tuple change is a DIFFERENT card;
+# never serve something other than what the gates verified.
+if [ "$MODE" = newcard ]; then
+  oc="$(jq -s --arg c "$CARD" '[.[]|select(.kind=="model" and .card==$c)]|length' "$R/catalog.jsonl")"
+  [ "$oc" -le 1 ] || { echo "00: $oc model entries for card '$CARD' — duplicates are resolved by a human correction, never by last-one-wins" >&2; exit 1; }
+  entry0="$(jq -c --arg c "$CARD" 'select(.kind=="model" and .card==$c)' "$R/catalog.jsonl" | tail -1)"
+  if [ -n "$entry0" ]; then
+    [ "$(jq -r '.repo' <<<"$entry0")" = "$REPO" ] && \
+    [ "$(jq -r '.file' <<<"$entry0")" = "$FILE" ] && \
+    [ "$(jq -r '.commit' <<<"$entry0")" = "$SHA" ] || \
+      { echo "00: card '$CARD' is already pinned as $(jq -rc '{repo,file,commit}' <<<"$entry0") — refusing CLI pin $(jq -nc --arg a "$REPO" --arg b "$FILE" --arg c "$SHA" '{a,b,c}'); different identity = different card token" >&2; exit 1; }
   fi
-  rc=0
-  OVERRIDDEN=0
-  python3 "${FG[@]}" --out "$GOUT" >/dev/null || rc=$?
-  # rc for THIS fixed invocation: 0 pass, 1 fail, 2 review (usage errors are
-  # unreachable here; anything else hits the crash branch and stops)
-  case "$rc" in
-    0) if [ "$NO_UPSTREAM" = 1 ]; then RESULT="no-upstream"; else RESULT="pass"; fi ;;
-    2) if [ -n "$GATE_EXC" ]; then
-         if [ "$NO_UPSTREAM" = 1 ]; then RESULT="no-upstream"; else RESULT="pass-with-exception"; fi
-         OVERRIDDEN=1
-         echo "-- REVIEW verdict overridden by recorded human decision: $GATE_EXC"
-       else
-         echo "gate 1b: REVIEW — the gate flags it, the operator decides. Flags:"
-         jq -r '.flags[]? | "  - " + .' "$GOUT" || true
-         echo "Proceed with --gate-exception \"<who/what/why>\" (recorded on the card), or fix the card." >&2
-         exit 1
-       fi ;;
-    1) RESULT="fail" ;;
-    *) echo "gate 1b: gate tool crashed (rc=$rc) — fail-closed, card stops" >&2; exit 1 ;;
-  esac
-  if [ "$RESULT" = fail ]; then
-    echo "gate 1b: FAIL — evidence $GOUT:"
-    jq -r '.reason?, (.flags[]? | "  - " + .)' "$GOUT" | sed 's/^/  /' >&2 || true
-    exit 1
-  fi
-  TS="$(jq -r '.template_sha256 // ""' "$GOUT" 2>/dev/null || true)"
-  jq -nc --arg c "$CARD" --arg f "$FILE" --arg up "$UPGIT" --arg res "$RESULT" --arg exc "$GATE_EXC" \
-     --argjson ov "$OVERRIDDEN" \
-     --arg rt "$RTOK" --arg rj "$RJIN" --arg ts "$TS" --arg ev "logs/1b-file-gate-$CARD.json" \
-     '{kind:"file-gate",card:$c,file:$f,
-       upstream:(if $up=="" then "none (explicit --no-upstream)" else $up end),
-       ref_hashes:{tokenizer_config:(if $rt=="" then null else $rt end),
-                   chat_template_jinja:(if $rj=="" then null else $rj end)},
-       template_sha256:(if $ts=="" then null else $ts end),
-       result:$res,
-       exception:(if ($ov==1 and $exc!="") then $exc else null end),
-       evidence:$ev,
-       verified_at:(now|strftime("%Y-%m-%dT%H:%MZ")),
-       method:"tools/gguf-file-gate.py: magic bytes, exact envelope, template byte-equality vs operator-pinned upstream + always-on HARD/SOFT classifier, control-token set (stdlib, deterministic)",
-       source_note:"upstream pin is an operator decision; the file self-claim is printed in evidence, never trusted"}' >> "$R/catalog.jsonl"
-  echo "catalog entry appended: file-gate result=$RESULT"
 fi
+
+gate1_weights "$REPO" "$FILE" "$SHA"
+run1b
 
 echo "== gate 2: cage alive + re-probed"
 podman ps --format '{{.Names}}' | grep -qx squid || "$R/scripts/01-cage.sh"
@@ -148,7 +161,7 @@ fi
 
 echo "== gate 5: task twins (interface=$IFACE)"
 cd "$R"
-git add -A && git commit -qm "00-newcard($CARD): weights pinned+verified, cage re-probed, serving preflight — pre-run state" || true
+git add -A && git commit -qm "00-newcard($CARD): weights pinned+verified, file gate recorded, cage re-probed, serving preflight — pre-run state" || true
 for T in task01 task02; do
   if [ -f "$R/logs/rollout/$P$T.json" ] && [ -s "$R/logs/rollout/$P$T.json" ]; then
     echo "-- $T: rollout exists, run skipped (archive with -runN to repeat)"

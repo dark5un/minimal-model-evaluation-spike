@@ -99,8 +99,10 @@ the session that made them.
   informs interface choice), secret-gate (pre-push hygiene). A gate
   failure STOPS the pipeline with a recorded reason.
 - file gate (gate 1b) — the content check of a GGUF before it is served
-  (tools/gguf-file-gate.py). Four gating checks: magic bytes; exact
-  envelope; template byte-for-byte equality vs the OPERATOR-PINNED
+  (single implementation: scripts/1b-file-gate.sh, called by 00-newcard;
+  tools/gguf-file-gate.py does the checks). Four gating checks: magic
+  bytes; exact envelope; template byte-for-byte equality vs the
+  OPERATOR-PINNED
   upstream (tokenizer_config.json or chat_template.jinja; mismatch =
   flag + recorded diff, not auto-fail) together with its always-on
   two-tier rule classifier (HARD signatures = fail regardless of
@@ -115,6 +117,21 @@ the session that made them.
   whole known surface. Verdict field `result`: pass |
   pass-with-exception | fail | no-upstream. A pass speaks ONLY to the
   envelope and the template/tokenizer layer — never to the weights.
+- gate-exception (file gate) — the operator's recorded override of a
+  REVIEW verdict: '<non-blank substring of ONE flag> :: <non-blank
+  why>'. The substring must match EXACTLY ONE flag the gate raised in
+  that run; zero or multiple matches stop the card. An exception can
+  never blanket-pass a card flagged for a different reason, and an
+  unused one fails fast at argument parsing.
+- re-fetch-verify — catalog kind (dated) proving a re-downloaded model
+  file is bit-identical to a card's served bytes: local sha256 ==
+  model-entry sha256 == LFS oid at the pinned commit. Exists because
+  the eval box was reformatted 2026-11-30; created by gate 1 whenever
+  a pinned card's file is missing or mismatched on disk (both new-card
+  and --verify-only paths), never by ad-hoc downloads.
+- verify-only — 00-newcard.sh --verify-only <card>: the predefined step
+  to re-run gates 1 + 1b for an existing card without serving or
+  running tasks. The single documented path for the batch1 backfill.
 - lineage: unverified — card label when no pinned upstream reference
   exists; checks 1, 2 and 3b still run, and the label appears in every
   report mentioning the card. Never applied silently.
