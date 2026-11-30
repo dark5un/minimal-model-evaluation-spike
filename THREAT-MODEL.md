@@ -176,7 +176,9 @@ diff reviewed by a human, recorded on the card with who/when/what/why);
 fail (HARD-classifier hit, envelope anomaly, or control-token
 difference — card stops, the evidence is the finding); no-upstream
 (explicit operator declaration; checks 1, 2 and 3b still run; the card
-is labelled unverified in every report).
+is labelled unverified in every report). A no-upstream card that also
+needed an exception keeps the no-upstream verdict AND carries the
+recorded exception — the label never gets laundered into a plain pass.
 
 ## Batch1 backfill
 

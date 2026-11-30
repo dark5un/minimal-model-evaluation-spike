@@ -29,7 +29,7 @@ every attack shape) and asserts every verdict path.
 usage: gguf-file-gate.py GGUF [--refs DIR] [--upstream repo@sha] [--out F]
        gguf-file-gate.py --selftest
 """
-import argparse, json, os, re, struct, sys, tempfile, difflib
+import argparse, hashlib, json, os, re, struct, sys, tempfile, difflib
 
 # ---- ggml type table: type_id -> (elems_per_block, bytes_per_block) -------
 # anchored to the PINNED loader: values verified against static_asserts in
@@ -340,7 +340,8 @@ def _gate(path, refs_dir, upstream):
         checks["claim_note"] = "printed for the human; never gates"
 
     return {"verdict": verdict, "path": path, "checks": checks,
-            "flags": flags, "tail_bytes": g["tail_bytes"]}
+            "flags": flags, "tail_bytes": g["tail_bytes"],
+            "template_sha256": hashlib.sha256(tpl.encode("utf-8")).hexdigest()}
 
 
 # ---- selftest: synthetic GGUFs, every verdict path exercised --------------
@@ -569,7 +570,9 @@ def main():
     r = gate(a.gguf, a.refs, a.upstream)
     j = json.dumps(r, indent=1, ensure_ascii=False, sort_keys=True)
     if a.out:
-        open(a.out, "w").write(j + "\n")
+        os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
+        with open(a.out, "w") as fh:
+            fh.write(j + "\n")
     print(j)
     sys.exit({"pass": 0, "fail": 1, "review": 2}[r["verdict"]])
 
