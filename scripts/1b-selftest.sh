@@ -211,6 +211,150 @@ expect_stop "unused exception argument stops" c16 $?
 "$B" c17 --no-upstream --gate-exception "$E1" --ratified-by "Test Operator" >"$TD/out17" 2>&1
 expect_stop "exception unused on a clean card stops (no silent drop)" c17 $?
 
+# ---- amendment cases (t_6e99c204): append-only kind:"file-gate-amend" ----
+# muse/sharp-spark/spark-style gap reproduced in the sandbox: a legacy
+# pass-with-exception entry that waived ONE flag but predates gate_flags,
+# leaving the second REVIEW flag only in the evidence JSON. The amendment
+# re-runs the gate against the same pinned file and appends a NEW row
+# carrying all flags + the missing waiver; the original row is never edited.
+legacy_downgrade() { # fixture construction ONLY: rewrite this sandbox card's
+  # file-gate row to the pre-gate_flags (0b4c53e-era) shape — via jq so the
+  # rewritten row is byte-identical in style to real legacy rows. Never
+  # applied to the production catalog.
+  local c="$1" tmp
+  tmp="$TD/catalog.tmp.$$"
+  jq -c --arg c "$c" 'if (.kind == "file-gate" and .card == $c)
+                     then del(.gate_flags, .gate_exceptions) else . end' \
+     "$TD/catalog.jsonl" > "$tmp" \
+    && grep -q -- "\"kind\":\"file-gate\",\"card\":\"$c\"," "$tmp" \
+    && mv "$tmp" "$TD/catalog.jsonl" \
+    || { rm -f "$tmp"; echo "1b-selftest: fixture downgrade failed for $c"; exit 1; }
+}
+
+# c18: legacy waiving alpha only (omega flag unrecorded) — the muse shape
+add_card c18 f_soft2.gguf
+"$B" c18 --no-upstream --gate-exception "$E1" --ratified-by "Test Operator" >"$TD/out18pre" 2>&1
+legacy_downgrade c18 || exit 1
+# c20: legacy with BOTH flags already waived — nothing missing to amend
+add_card c20 f_soft2.gguf
+"$B" c20 --no-upstream --gate-exception "$E1" --gate-exception "$E2" --ratified-by "Test Operator" >"$TD/out20pre" 2>&1
+legacy_downgrade c20 || exit 1
+# c21: a MODERN entry (gate_flags present, all flags waived) — amend must stop
+add_card c21 f_soft2.gguf
+"$B" c21 --no-upstream --gate-exception "$E1" --gate-exception "$E2" --ratified-by "Test Operator" >"$TD/out21m" 2>&1
+# c23: legacy waiving alpha — used for the re-waive stop
+add_card c23 f_soft2.gguf
+"$B" c23 --no-upstream --gate-exception "$E1" --ratified-by "Test Operator" >"$TD/out23pre" 2>&1
+legacy_downgrade c23 || exit 1
+# c24: legacy waiving alpha — used for the amend+override parse stop
+add_card c24 f_soft2.gguf
+"$B" c24 --no-upstream --gate-exception "$E1" --ratified-by "Test Operator" >"$TD/out24pre" 2>&1
+legacy_downgrade c24 || exit 1
+# c19: model entry but NO file-gate row — amend must stop (normal path first)
+add_card c19 f_soft2.gguf
+# c26: legacy row waived NOTHING (exception null) — completeness cases
+add_card c26 f_soft2.gguf
+TSHA="$(field c18 '.template_sha256')"
+jq -nc --arg c c26 --arg f f_soft2.gguf --arg t "$TSHA" \
+  '{kind:"file-gate",card:$c,file:$f,upstream:"none (explicit --no-upstream)",
+    ref_hashes:{tokenizer_config:null,chat_template_jinja:null},template_sha256:$t,
+    result:"pass-with-exception",exception:null,
+    evidence:("logs/1b-file-gate-"+$c+".json"),verified_at:"fixture-legacy",
+    method:"1b-selftest fixture legacy",source_note:"synthetic"}' >> "$TD/catalog.jsonl"
+# c27: legacy waiving alpha, row then TAMPERED (wrong template_sha256) —
+# identity cross-check must stop the amendment
+add_card c27 f_soft2.gguf
+"$B" c27 --no-upstream --gate-exception "$E1" --ratified-by "Test Operator" >"$TD/out27pre" 2>&1
+legacy_downgrade c27 || exit 1
+# tamper c27's legacy row: wrong template_sha256 (simulates drift since 0b4c53e)
+jq -c 'if (.kind == "file-gate" and .card == "c27")
+       then .template_sha256 = ("f" * 64) else . end' \
+   "$TD/catalog.jsonl" > "$TD/catalog.tmp.tamper" \
+  && mv "$TD/catalog.tmp.tamper" "$TD/catalog.jsonl"
+n_am() { jq -s --arg c "$1" '[.[]|select(.kind=="file-gate-amend" and .card==$c)]|length' "$TD/catalog.jsonl"; }
+amq() { jq -rs --arg c "$2" "[.[]|select(.kind==\"file-gate-amend\" and .card==\$c)][0]$1" "$TD/catalog.jsonl"; }
+expect_stop_am() { # stop = non-zero rc, NO amendment row, original file-gate row untouched
+  local n="$1" c="$2" rc="$3"
+  [ "$rc" != 0 ] && [ "$(n_am "$c")" = "0" ] && [ "$(n_ent "$c")" = "1" ] \
+    && ok "$n (stopped rc=$rc, no amend row)" \
+    || bad "$n (rc=$rc, am=$(n_am "$c") fg=$(n_ent "$c"); want stop + 0 am + 1 fg)"
+}
+
+# 18. amendment emits once: legacy row lacks the omega waiver -> new row with
+#     ALL flags + the missing binding; original row byte-identical after
+ORIG18_LINE="$(jq -s --arg c c18 'to_entries|map(select(.value.kind=="file-gate" and .value.card==$c))|.[0].key+1' "$TD/catalog.jsonl")"
+ORIG18_RAW="$(sed -n "${ORIG18_LINE}p" "$TD/catalog.jsonl")"
+ORIG18_SHA="$(printf '%s' "$ORIG18_RAW" | sha256sum | awk '{print $1}')"
+"$B" c18 --no-upstream --amend-mode --gate-exception "$E2" --ratified-by "Test Operator" >"$TD/out18" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && [ "$(n_am c18)" = 1 ] && [ "$(n_ent c18)" = 1 ] \
+   && [ "$(amq '.result // "x"' c18)" = "x" ] \
+   && [ "$(amq '.gate_flags|length' c18)" = 2 ] \
+   && [ "$(amq '.gate_exceptions|length' c18)" = 1 ] \
+   && (amq '.gate_exceptions[0].bound_flag' c18 | grep -q "'omega' in message") \
+   && [ "$(amq '.operator_ratification|type' c18)" = "object" ] \
+   && [ "$(amq '.operator_ratification.who' c18)" = "Test Operator" ] \
+   && [ "$(amq '.amends.line' c18)" = "$ORIG18_LINE" ] \
+   && [ "$(amq '.amends.line_sha256' c18)" = "$ORIG18_SHA" ] \
+   && [ "$(amq '.already_waived|length' c18)" = 1 ] \
+   && [ "$(sed -n "${ORIG18_LINE}p" "$TD/catalog.jsonl")" = "$ORIG18_RAW" ]; then
+  ok "amendment emits once with full flags + missing waiver; original row byte-identical"
+else
+  bad "amendment emission" "$(cat "$TD/out18")
+$(jq -c --arg c c18 'select(.kind=="file-gate-amend" and .card==$c)' "$TD/catalog.jsonl")"
+fi
+
+# 19. duplicate amendment stops; normal re-run still skip-if-recorded
+"$B" c18 --no-upstream --amend-mode --gate-exception "$E2" --ratified-by "Test Operator" >"$TD/out19" 2>&1
+rc19=$?
+"$B" c18 --no-upstream >"$TD/out19b" 2>&1
+rc19b=$?
+if [ "$rc19" != 0 ] && [ "$(n_am c18)" = 1 ] && [ "$rc19b" = 0 ] \
+   && [ "$(n_ent c18)" = 1 ] && grep -q "exists; skipping" "$TD/out19b"; then
+  ok "duplicate amendment stops; skip-if-recorded still forbids a 2nd file-gate entry"
+else
+  bad "duplicate amendment" "rc19=$rc19 am=$(n_am c18) rc19b=$rc19b ent=$(n_ent c18) :: $(cat "$TD/out19")"
+fi
+
+# 20. --amend-mode with no --gate-exception -> stop (records nothing new)
+"$B" c20 --no-upstream --amend-mode --ratified-by "Test Operator" >"$TD/out20" 2>&1
+expect_stop_am "amendment without an exception stops" c20 $?
+
+# 21. amendment binding an already-waived flag -> stop (must cover MISSING only)
+"$B" c23 --no-upstream --amend-mode --gate-exception "$E1" --ratified-by "Test Operator" >"$TD/out21" 2>&1
+expect_stop_am "amendment cannot re-waive a flag the original entry already waived" c23 $?
+
+# 22. modern entry (gate_flags present, every flag waived) -> stop
+"$B" c21 --no-upstream --amend-mode --gate-exception "$E2" --ratified-by "Test Operator" >"$TD/out22" 2>&1
+expect_stop_am "amendment on a fully-recorded (gate_flags) entry stops: nothing missing" c21 $?
+
+# 23. card without any file-gate entry -> --amend-mode stops (normal path owns first emit)
+"$B" c19 --no-upstream --amend-mode --gate-exception "$E2" --ratified-by "Test Operator" >"$TD/out23" 2>&1
+expect_stop "amendment without an existing file-gate entry stops" c19 $?
+
+# 24. legacy row waived NOTHING: one binding for two missing flags -> stop (incomplete)
+"$B" c26 --no-upstream --amend-mode --gate-exception "$E2" --ratified-by "Test Operator" >"$TD/out24" 2>&1
+expect_stop_am "incomplete amendment (2 missing flags, 1 binding) stops" c26 $?
+# 24b. both missing flags bound -> emits (gate_exceptions length 2, already_waived [])
+"$B" c26 --no-upstream --amend-mode --gate-exception "$E1" --gate-exception "$E2" --ratified-by "Test Operator" >"$TD/out24b" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && [ "$(n_am c26)" = 1 ] \
+   && [ "$(amq '.gate_exceptions|length' c26)" = 2 ] \
+   && [ "$(amq '.already_waived|length' c26)" = 0 ] \
+   && [ "$(amq '.operator_ratification|length' c26)" = 2 ]; then
+  ok "complete amendment over an unwaived legacy row emits one row, all bindings"
+else
+  bad "complete amendment" "$(cat "$TD/out24b")"
+fi
+
+# 25. --amend-mode and --operator-override never combine
+"$B" c24 --no-upstream --amend-mode --operator-override "$OVR_OK" --gate-exception "$E2" --ratified-by "Test Operator" >"$TD/out25" 2>&1
+expect_stop_am "amend + override combo stops at parse" c24 $?
+
+# 26. identity mismatch (tampered template_sha256 on the legacy row) -> stop
+"$B" c27 --no-upstream --amend-mode --gate-exception "$E2" --ratified-by "Test Operator" >"$TD/out26" 2>&1
+expect_stop_am "amendment stops when current gate run mismatches the original entry identity" c27 $?
+
 # ---- production-catalog safety: never ran against the real repo ----------
 LEAK="$(jq -s '[.[]|select(.card? // "" | test("^c[0-9]+$"))]|length' "$SRC/catalog.jsonl")"
 [ "$LEAK" = "0" ] || bad "sandbox leak" "$LEAK test cards found in the production catalog"

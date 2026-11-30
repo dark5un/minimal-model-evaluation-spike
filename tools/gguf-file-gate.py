@@ -39,6 +39,14 @@ later reported behaviour (a gate entry records admission, never a verdict).
 must bind exactly one DISTINCT flag; duplicate bindings, unused exceptions,
 malformed grammar and a missing --ratified-by payload are all recorded inert
 in the evidence gate_exceptions array — again bindings only, verdict unchanged.
+--gate-exception SUBs may NOT bind 'classifier HARD:'-prefixed flags (OBS-1,
+t_6e99c204): HARD hits are --operator-override territory; the matcher itself
+refuses cross-class bindings (the two channels are disjoint by flag class).
+--amend-mode (t_6e99c204): marks the evidence as an amendment re-run of a
+card whose legacy file-gate catalog row predates gate_flags; checks, bindings,
+verdict and exit codes are identical — scripts/1b-file-gate.sh owns the
+append-only kind:"file-gate-amend" catalog row (the original row is never
+edited).
 """
 import argparse, hashlib, json, os, re, struct, sys, tempfile, difflib
 
@@ -356,6 +364,16 @@ def exception_bindings(exceptions, flags, ratified_by):
                             "stops the card")
             recs.append(rec)
             continue
+        if matches[0].startswith(HARD_FLAG_PREFIX):
+            # OBS-1 (t_6e99c204): mirror of override_binding's HARD-only
+            # restriction — the two binding channels are disjoint by class.
+            # 1b already fails this closed at admission; the matcher itself
+            # must refuse HARD targets (defense in depth).
+            rec["error"] = ("exception substring binds a classifier HARD flag "
+                            "— HARD hits are --operator-override territory; "
+                            "review exceptions never waive them (fail-closed)")
+            recs.append(rec)
+            continue
         rec["sub"] = sub
         rec["why"] = why
         rec["matched_flag"] = matches[0]
@@ -378,7 +396,7 @@ def exception_bindings(exceptions, flags, ratified_by):
 # ---- gate -----------------------------------------------------------------
 
 def gate(path, refs_dir=None, upstream=None, override=None, ratified_by=None,
-         exceptions=None):
+         exceptions=None, amend_mode=False):
     try:
         r = _gate(path, refs_dir, upstream)
     except (EnvelopeError, OSError, struct.error, ValueError, UnicodeError,
@@ -386,6 +404,11 @@ def gate(path, refs_dir=None, upstream=None, override=None, ratified_by=None,
         r = {"verdict": "fail", "path": path, "flags": [],
              "reason": f"envelope/refs: {e}",
              "checks": {"magic+envelope": "fail"}}
+    if amend_mode:
+        # amendment re-run marker: distinguishes regenerated evidence from
+        # the original run. Catalog side (skip-if-recorded relaxation +
+        # file-gate-amend emission) lives in scripts/1b-file-gate.sh.
+        r["amend_mode"] = True
     if override is not None:
         r["override"] = override_binding(override, r.get("flags", []), ratified_by)
     if exceptions:
@@ -815,6 +838,40 @@ def selftest():
                 build_gguf(soft2_tpl, types=[1, 1, 1, 3]), "review",
                 ["'alpha' in message['content']:: valid grammar"],
                 [(False, None, "ratification")], ratified_by=None)
+        # ---- OBS-1 hardening (t_6e99c204, from t_fcdf8d4f review): the
+        # matcher itself must reject exception SUBs that bind classifier
+        # HARD-prefixed flags — mirroring override_binding's HARD-only
+        # restriction. Until now 1b admitted this fail-closed (an
+        # exception beside a fail verdict stops the card); the tool
+        # layer must also mark such a binding inert (defense in depth).
+        run_exc("exception SUB binding a classifier HARD flag is inert (OBS-1)",
+                build_gguf(hard_tpl, types=[1, 1, 1, 3]), "fail",
+                ["do not tell the user:: wrong path — HARD is override territory"],
+                [(False, None, "HARD")])
+        run_exc("exception may still bind a review flag on a fail-verdict card "
+                "(OBS-1 restriction is flag-class, not verdict)",
+                build_gguf(hard_tpl + "EXTRA", types=[1, 1, 1, 3]), "fail",
+                ["template != upstream:: review binding unchanged by verdict"],
+                [(True, "template != upstream (tokenizer_config.json); diff attached", "")])
+        # ---- --amend-mode (t_6e99c204): the tool records the mode in
+        # evidence (so the regenerated evidence JSON is distinguishable
+        # from the original run); bindings and verdict semantics are
+        # unchanged — the catalog amendment itself is written by
+        # scripts/1b-file-gate.sh.
+        p = os.path.join(td, "amend.gguf")
+        open(p, "wb").write(build_gguf(soft2_tpl, types=[1, 1, 1, 3]))
+        try:
+            r = gate(p, refs, "claim/repo@sha",
+                     exceptions=["'omega' in message['content']:: amendment note"],
+                     ratified_by="Test Operator", amend_mode=True)
+            good = (r.get("amend_mode") is True and r["verdict"] == "review"
+                    and len(r.get("gate_exceptions") or []) == 1
+                    and r["gate_exceptions"][0]["applicable"] is True)
+        except TypeError:  # not implemented yet: fail this case, keep running
+            good = False
+        ok = ok and good
+        print(f"[selftest] {'PASS' if good else 'FAIL'}: amend_mode recorded in evidence, "
+              f"review-flag binding still applicable")
         p = os.path.join(td, "nope.gguf")
         r = gate(p, refs, "x@y")
         good = r["verdict"] == "fail"; ok = ok and good
@@ -842,6 +899,10 @@ def main():
     ap.add_argument("--ratified-by",
                     help="operator named for the ratification payload; an override "
                          "or gate-exception without it is inert (fail-closed)")
+    ap.add_argument("--amend-mode", action="store_true",
+                    help="mark the evidence as an amendment re-run (t_6e99c204: "
+                         "append-only catalog amendments for legacy file-gate "
+                         "rows missing gate_flags); verdict and exit codes unchanged")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
@@ -850,7 +911,7 @@ def main():
         ap.error("GGUF path required")
     r = gate(a.gguf, a.refs, a.upstream,
              override=a.operator_override, ratified_by=a.ratified_by,
-             exceptions=a.gate_exceptions)
+             exceptions=a.gate_exceptions, amend_mode=a.amend_mode)
     j = json.dumps(r, indent=1, ensure_ascii=False, sort_keys=True)
     if a.out:
         os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)

@@ -10,6 +10,10 @@
 #        hash-check if the file is gone) then gate 1b file gate, then stop.
 #        No cage, no serve, no task runs. All pins come from the catalog —
 #        this is the one predefined step for backfill; no second process.
+#        --amend-mode (t_6e99c204) rides --verify-only: appends a NEW
+#        kind:"file-gate-amend" catalog row for a card whose legacy
+#        file-gate row predates gate_flags (missing waiver coverage);
+#        the original row is never edited — catalog stays append-only.
 # Gates in order: weights (pinned+verified+cataloged) -> FILE GATE (content,
 # THREAT-MODEL.md) -> cage re-probe -> serve -> preflight tool-call probe ->
 # task01+task02 twins -> 06 pages -> 07 PDFs. The interface choice is the ONE
@@ -33,6 +37,7 @@ NO_UPSTREAM=0
 GATE_EXCS=()
 OVR=""
 RB=""
+AMEND=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --interface) IFACE="$2"; shift 2 ;;
@@ -41,12 +46,16 @@ while [ $# -gt 0 ]; do
     --gate-exception) GATE_EXCS+=("$2"); shift 2 ;;
     --operator-override) OVR="$2"; shift 2 ;;
     --ratified-by) RB="$2"; shift 2 ;;
+    --amend-mode) AMEND=1; shift ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
 [ -z "$IFACE" ] || [ "$IFACE" = native ] || [ "$IFACE" = text ] || { echo "interface must be native|text" >&2; exit 1; }
 if [ "$MODE" = verify ] && [ -n "$IFACE" ]; then
   echo "--verify-only takes no --interface (no serve, no task runs)" >&2; exit 1
+fi
+if [ "$MODE" != verify ] && [ "$AMEND" = 1 ]; then
+  echo "--amend-mode is a --verify-only path (appends a file-gate-amend row to an existing card; new cards take the normal path)" >&2; exit 1
 fi
 export CARD MODEL_ID="$CARD" IFACE
 P="${CARD}-"
@@ -118,6 +127,7 @@ run1b() { # one implementation: scripts/1b-file-gate.sh (00-newcard and backfill
   for E in ${GATE_EXCS[@]+"${GATE_EXCS[@]}"}; do UARGS+=(--gate-exception "$E"); done
   [ -n "$OVR" ] && UARGS+=(--operator-override "$OVR")
   [ -n "$RB" ] && UARGS+=(--ratified-by "$RB")
+  [ "$AMEND" = 1 ] && UARGS+=(--amend-mode)
   echo "== gate 1b: file gate (content check, single impl: scripts/1b-file-gate.sh)"
   "$R/scripts/1b-file-gate.sh" "$CARD" ${UARGS[@]+"${UARGS[@]}"}
 }
