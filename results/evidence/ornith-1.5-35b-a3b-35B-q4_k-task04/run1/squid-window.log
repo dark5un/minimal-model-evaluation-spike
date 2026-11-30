@@ -1,0 +1,4 @@
+1796076711.512   9133 10.41.0.60 TCP_MISS/200 1209 POST http://10.40.0.11:8080/v1/chat/completions - HIER_DIRECT/10.40.0.11 application/json
+1796076719.169   7614 10.41.0.60 TCP_MISS/200 1447 POST http://10.40.0.11:8080/v1/chat/completions - HIER_DIRECT/10.40.0.11 application/json
+1796076727.030   7848 10.41.0.60 TCP_MISS/200 1534 POST http://10.40.0.11:8080/v1/chat/completions - HIER_DIRECT/10.40.0.11 application/json
+1796076734.833   7790 10.41.0.60 TCP_MISS/200 1457 POST http://10.40.0.11:8080/v1/chat/completions - HIER_DIRECT/10.40.0.11 application/json
