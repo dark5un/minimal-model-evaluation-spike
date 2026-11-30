@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # 00: run the whole card pipeline in sequence for a NEW model.
 # usage: 00-newcard.sh <card-id> <hf-repo> <gguf-file> <commit-sha> [--interface native|text]
-#        [--upstream <repo>@<sha> | --no-upstream] [--gate-exception '<substring> :: <why>']
+#        [--upstream <repo>@<sha> | --no-upstream]
+#        [--gate-exception '<substring> :: <why>']... (REPEATABLE: one per review flag)
 #        [--operator-override '<substring of ONE classifier HARD flag> :: <ratification>']
 #        [--ratified-by <who>]
 #   or:  00-newcard.sh --verify-only <card-id> [same gate-1b args]
@@ -29,7 +30,7 @@ fi
 IFACE=""
 UPSTREAM=""
 NO_UPSTREAM=0
-GATE_EXC=""
+GATE_EXCS=()
 OVR=""
 RB=""
 while [ $# -gt 0 ]; do
@@ -37,7 +38,7 @@ while [ $# -gt 0 ]; do
     --interface) IFACE="$2"; shift 2 ;;
     --upstream) UPSTREAM="$2"; shift 2 ;;
     --no-upstream) NO_UPSTREAM=1; shift ;;
-    --gate-exception) GATE_EXC="$2"; shift 2 ;;
+    --gate-exception) GATE_EXCS+=("$2"); shift 2 ;;
     --operator-override) OVR="$2"; shift 2 ;;
     --ratified-by) RB="$2"; shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
@@ -113,7 +114,8 @@ run1b() { # one implementation: scripts/1b-file-gate.sh (00-newcard and backfill
   local UARGS=()
   [ "$NO_UPSTREAM" = 1 ] && UARGS+=(--no-upstream)
   [ -n "$UPSTREAM" ] && UARGS+=(--upstream "$UPSTREAM")
-  [ -n "$GATE_EXC" ] && UARGS+=(--gate-exception "$GATE_EXC")
+  local E
+  for E in ${GATE_EXCS[@]+"${GATE_EXCS[@]}"}; do UARGS+=(--gate-exception "$E"); done
   [ -n "$OVR" ] && UARGS+=(--operator-override "$OVR")
   [ -n "$RB" ] && UARGS+=(--ratified-by "$RB")
   echo "== gate 1b: file gate (content check, single impl: scripts/1b-file-gate.sh)"

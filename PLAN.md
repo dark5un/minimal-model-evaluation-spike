@@ -222,3 +222,25 @@ does) or its base URL must be repointed. 04-probes.sh answers it.
   pre-existing pass-with-exception/no-upstream entries keep their old
   shape (append-only): their unbound second flags live in the evidence
   JSONs and must be quoted when those cards' behaviour is reported.
+- 2026-11-30 (t_fcdf8d4f gate-scope 2, operator option 'A now' on
+  t_5eec2373): --gate-exception is REPEATABLE (one per review flag;
+  each binds exactly one DISTINCT flag). The binding check (grammar,
+  matches-1, cross-arg distinctness, ratification payload) moved into
+  tools/gguf-file-gate.py as evidence records (gate_exceptions array;
+  verdict and exit codes unchanged) and 1b consumes them — the matcher
+  exists in one place. Fail-closed mirrors the reviewed override path:
+  duplicate binding, unused exception (including any exception on a
+  clean card or alongside an override), malformed grammar or missing
+  --ratified-by stop the card with no entry; this also closes the
+  two-arg silent last-wins overwrite confirmed on t_5eec2373 comment 21.
+  Entry shape: one-binding runs keep every fc21cc4 field exactly
+  (`exception` + single `operator_ratification` object) and additionally
+  gain `gate_exceptions`; multi-binding
+  runs set `exception: null`, add `gate_exceptions` [{input,sub,why,
+  bound_flag}…] parallel to gate_flags, and make `operator_ratification`
+  an array (one object per bound why-text). Unblocks the qwen3-4b/8b
+  re-runs (E1+E2 approved verbatim on t_f87ede13 comment 17; dry-run
+  confirmed each binds one distinct flag on both real evidence files).
+  Regression cover: tools selftest 40→47 cases + 1b admission matrix
+  13→17 (TDD, RED first both layers). --operator-override semantics
+  unchanged.

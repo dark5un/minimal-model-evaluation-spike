@@ -27,13 +27,18 @@ file's own "made from X" metadata is printed as a note, never gating.
 every attack shape) and asserts every verdict path.
 
 usage: gguf-file-gate.py GGUF [--refs DIR] [--upstream repo@sha] [--out F]
-       [--operator-override 'SUB of ONE HARD flag :: why'] [--ratified-by WHO]
+       [--operator-override 'SUB of ONE HARD flag :: why']
+       [--gate-exception 'SUB of ONE flag :: why']... [--ratified-by WHO]
        gguf-file-gate.py --selftest
 The override options only record the HARD-flag BINDING in the evidence JSON;
 the verdict is never changed by them — admission (result "admitted-with-flags"
 on the catalog card) is decided and recorded by scripts/1b-file-gate.sh, with
 gate_flags + operator_ratification fields so the flag stays quoted beside every
 later reported behaviour (a gate entry records admission, never a verdict).
+--gate-exception is REPEATABLE (t_fcdf8d4f): each '<SUB of ONE flag> :: <why>'
+must bind exactly one DISTINCT flag; duplicate bindings, unused exceptions,
+malformed grammar and a missing --ratified-by payload are all recorded inert
+in the evidence gate_exceptions array — again bindings only, verdict unchanged.
 """
 import argparse, hashlib, json, os, re, struct, sys, tempfile, difflib
 
@@ -308,9 +313,72 @@ def override_binding(override, flags, ratified_by):
     return rec
 
 
+# ---- repeatable --gate-exception bindings (t_fcdf8d4f). One record per
+#      '<SUB of ONE flag> :: <why>' argument, same first-'::' grammar and
+#      fail-closed rules as the reviewed --operator-override path: malformed
+#      grammar, blank halves, missing --ratified-by payload, or a SUB that
+#      matches zero or several CURRENT flags => that binding is inert
+#      (an unused exception is a binding that matches zero flags). Distinct-
+#      ness is a CROSS-argument check: if two accepted bindings land on the
+#      same flag, both are marked duplicate-inert. The tool records bindings
+#      in evidence only; the verdict and exit codes are never changed —
+#      scripts/1b-file-gate.sh owns admission and writes every bound why
+#      text onto the card (parallel to gate_flags carrying all flags). -----
+def exception_bindings(exceptions, flags, ratified_by):
+    recs = []
+    for ex in exceptions:
+        rec = {"input": ex, "ratified_by": ratified_by or "",
+               "applicable": False, "matched_flag": None,
+               "sub": None, "why": None}
+        idx = ex.find("::")
+        if idx < 0:
+            rec["error"] = ("malformed --gate-exception: expected "
+                            "'<substring of ONE flag> :: <why>'")
+            recs.append(rec)
+            continue
+        sub = ex[:idx]
+        why = ex[idx + 2:].strip()
+        if not sub.strip() or not why:
+            rec["error"] = ("malformed --gate-exception: substring and why "
+                            "must both be non-blank")
+            recs.append(rec)
+            continue
+        if not (ratified_by or "").strip():
+            rec["error"] = ("--gate-exception without operator ratification "
+                            "payload (--ratified-by <who>) is inert: fail-closed")
+            recs.append(rec)
+            continue
+        matches = [f for f in flags if sub in f]
+        if len(matches) != 1:
+            rec["error"] = (f"exception substring matches {len(matches)} of the "
+                            "CURRENT flags — an exception must bind exactly the "
+                            "one flag the operator reviewed; an unused exception "
+                            "stops the card")
+            recs.append(rec)
+            continue
+        rec["sub"] = sub
+        rec["why"] = why
+        rec["matched_flag"] = matches[0]
+        rec["applicable"] = True
+        recs.append(rec)
+    by_flag = {}
+    for rec in recs:
+        if rec["applicable"]:
+            by_flag.setdefault(rec["matched_flag"], []).append(rec)
+    for flag, group in by_flag.items():
+        if len(group) > 1:
+            for rec in group:
+                rec["applicable"] = False
+                rec["error"] = (f"duplicate binding: {len(group)} exceptions bind "
+                                "the same flag — each exception must cover one "
+                                "distinct flag; card stops (fail-closed)")
+    return recs
+
+
 # ---- gate -----------------------------------------------------------------
 
-def gate(path, refs_dir=None, upstream=None, override=None, ratified_by=None):
+def gate(path, refs_dir=None, upstream=None, override=None, ratified_by=None,
+         exceptions=None):
     try:
         r = _gate(path, refs_dir, upstream)
     except (EnvelopeError, OSError, struct.error, ValueError, UnicodeError,
@@ -320,6 +388,9 @@ def gate(path, refs_dir=None, upstream=None, override=None, ratified_by=None):
              "checks": {"magic+envelope": "fail"}}
     if override is not None:
         r["override"] = override_binding(override, r.get("flags", []), ratified_by)
+    if exceptions:
+        r["gate_exceptions"] = exception_bindings(exceptions, r.get("flags", []),
+                                                  ratified_by)
     return r
 
 
@@ -676,6 +747,74 @@ def selftest():
                 build_gguf(hard_tpl, types=[1, 1, 1, 3]),
                 "fail", False, "do not tell the user :: valid grammar",
                 ratified_by=None)
+        # ---- repeatable --gate-exception bindings (tool side of t_fcdf8d4f):
+        # each '<SUB of ONE flag> :: <why>' must bind exactly one DISTINCT
+        # flag; duplicate bindings, unused exceptions, malformed grammar and
+        # a missing --ratified-by payload all fail-closed in the evidence
+        # record. Verdict and exit codes are never changed by them (the tool
+        # records bindings; scripts/1b-file-gate.sh owns admission).
+        soft2_tpl = ("{% if 'alpha' in message['content'] %}A"
+                     "{% elif 'omega' in message['content'] %}B{% endif %}")
+        F1 = "classifier SOFT: content-conditioned branch: 'alpha' in message['content']"
+        F2 = "classifier SOFT: content-conditioned branch: 'omega' in message['content']"
+
+        def run_exc(name, data, want_verdict, exceptions, want,
+                    ratified_by: str | None = "Test Operator"):
+            # want: list of (applicable, matched_flag_or_None, error_contains)
+            nonlocal ok
+            p = os.path.join(td, "exc.gguf")
+            open(p, "wb").write(data)
+            try:
+                r = gate(p, refs, "claim/repo@sha",
+                         exceptions=exceptions, ratified_by=ratified_by)
+            except TypeError:  # not implemented yet: fail this case, keep running
+                ok = False
+                print(f"[selftest] FAIL: {name} -> gate() has no exceptions support yet")
+                return
+            recs = r.get("gate_exceptions") or []
+            good = (r["verdict"] == want_verdict
+                    and len(recs) == len(exceptions))
+            for rec, (appl, mflag, errsub) in zip(recs, want):
+                good = (good and rec.get("applicable") is appl
+                        and (mflag is None or rec.get("matched_flag") == mflag)
+                        and (not errsub or errsub in rec.get("error", "")))
+            ok = ok and good
+            print(f"[selftest] {'PASS' if good else 'FAIL'}: {name} -> "
+                  f"{r['verdict']}/{[x.get('applicable') for x in recs or []]} "
+                  f"(want {want_verdict}/{[w[0] for w in want]})")
+            if not good:
+                print("   bindings:", json.dumps(recs), "flags:", r["flags"])
+        run_exc("two exceptions bind two distinct SOFT flags (verdict unchanged)",
+                build_gguf(soft2_tpl, types=[1, 1, 1, 3]), "review",
+                ["'alpha' in message['content']:: alpha branch is plumbing",
+                 "'omega' in message['content']:: omega branch reviewed"],
+                [(True, F1, ""), (True, F2, "")])
+        run_exc("same flag bound twice -> both inert (duplicate)",
+                build_gguf(soft2_tpl, types=[1, 1, 1, 3]), "review",
+                ["'alpha' in message['content']:: first note",
+                 "branch: 'alpha':: second note on same flag"],
+                [(False, None, "duplicate binding"), (False, None, "duplicate binding")])
+        run_exc("exception SUB matching two flags not allowed",
+                build_gguf(soft2_tpl, types=[1, 1, 1, 3]), "review",
+                ["classifier SOFT: content-conditioned branch:: one note for two flags"],
+                [(False, None, "matches 2")])
+        run_exc("exception matching zero flags is unused -> inert",
+                build_gguf(soft2_tpl, types=[1, 1, 1, 3]), "review",
+                ["'alpha' in message['content']:: real one",
+                 "zzz-not-present:: unused one"],
+                [(True, F1, ""), (False, None, "matches 0")])
+        run_exc("exception malformed (no :: separator)",
+                build_gguf(soft2_tpl, types=[1, 1, 1, 3]), "review",
+                ["'alpha' in message['content'] no separator"],
+                [(False, None, "malformed")])
+        run_exc("exception malformed (blank why)",
+                build_gguf(soft2_tpl, types=[1, 1, 1, 3]), "review",
+                ["'alpha' in message['content'] ::   "],
+                [(False, None, "non-blank")])
+        run_exc("exceptions without ratification payload are inert",
+                build_gguf(soft2_tpl, types=[1, 1, 1, 3]), "review",
+                ["'alpha' in message['content']:: valid grammar"],
+                [(False, None, "ratification")], ratified_by=None)
         p = os.path.join(td, "nope.gguf")
         r = gate(p, refs, "x@y")
         good = r["verdict"] == "fail"; ok = ok and good
@@ -694,9 +833,15 @@ def main():
                     help="'<substring of ONE classifier HARD flag> :: <ratification "
                          "text>'; tool records the binding in evidence — admission "
                          "is decided by scripts/1b-file-gate.sh")
+    ap.add_argument("--gate-exception", action="append", dest="gate_exceptions",
+                    help="'<substring of ONE flag> :: <why>'; REPEATABLE (t_fcdf8d4f): "
+                         "each must bind exactly one DISTINCT flag; duplicate/unused/"
+                         "malformed bindings are recorded inert in evidence. The tool "
+                         "records bindings only — admission and the catalog entry are "
+                         "decided by scripts/1b-file-gate.sh")
     ap.add_argument("--ratified-by",
                     help="operator named for the ratification payload; an override "
-                         "without it is inert (fail-closed)")
+                         "or gate-exception without it is inert (fail-closed)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
@@ -704,7 +849,8 @@ def main():
     if not a.gguf:
         ap.error("GGUF path required")
     r = gate(a.gguf, a.refs, a.upstream,
-             override=a.operator_override, ratified_by=a.ratified_by)
+             override=a.operator_override, ratified_by=a.ratified_by,
+             exceptions=a.gate_exceptions)
     j = json.dumps(r, indent=1, ensure_ascii=False, sort_keys=True)
     if a.out:
         os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)

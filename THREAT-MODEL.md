@@ -172,7 +172,9 @@ classifier are the content checks that need no reference — and the card
 carries the `lineage: unverified` label everywhere it appears.
 
 Verdicts: pass; pass-with-exception (template mismatch or SOFT-rule flag,
-diff reviewed by a human, recorded on the card with who/when/what/why);
+diff reviewed by a human, recorded on the card with who/when/what/why;
+--gate-exception is repeatable — one per review flag, each binding one
+DISTINCT flag, every why-text recorded, see GLOSSARY);
 admitted-with-flags (classifier HARD hit carried under an operator
 override: '<substring of ONE classifier HARD flag> :: <ratification>'
 plus --ratified-by <who>; recorded on the card with gate_flags +

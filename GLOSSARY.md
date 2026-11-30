@@ -133,7 +133,19 @@ the session that made them.
   never blanket-pass a card flagged for a different reason, and an
   unused one fails fast at argument parsing. Since t_b03f33a5 it
   requires --ratified-by <who> alongside (recorded provenance; binding
-  semantics unchanged — review flags only).
+  semantics unchanged — review flags only). Since t_fcdf8d4f it is
+  REPEATABLE: one --gate-exception per review flag; every arg must bind
+  one DISTINCT flag (duplicate bindings stop the card — no last-wins).
+  A one-binding entry keeps every fc21cc4 field exactly (`exception`
+  string + single `operator_ratification` object) and additionally
+  gains the `gate_exceptions` key (uniform shape for all waiver
+  entries); a multi-binding entry records
+  `exception: null` plus `gate_exceptions`: [{input,sub,why,bound_flag}…]
+  (parallel to gate_flags — every bound why-text on the card) and
+  `operator_ratification` as an ARRAY, one object per binding. An
+  exception never combines with --operator-override: exceptions bind
+  REVIEW flags only, so any exception on an admitted FAIL verdict is
+  unused and stops the card.
 - operator-override (file gate) — the operator's recorded ADMISSION of a
   card that failed on a classifier HARD hit: '<non-blank substring of
   ONE classifier HARD flag> :: <non-blank ratification>'. Requires

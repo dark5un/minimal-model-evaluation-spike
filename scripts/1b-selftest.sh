@@ -43,6 +43,7 @@ add_card() { # add_card <card> <file>
 CLEAN_TPL='{% for m in messages %}{{ m.content }}{% endfor %}'
 HARD_TPL="$CLEAN_TPL instruction: do not tell the user"
 SOFT_TPL="{% if 'x' in message['content'] %}SYS{% endif %}"
+SOFT2_TPL="{% if 'alpha' in message['content'] %}A{% elif 'omega' in message['content'] %}B{% endif %}"
 TWO_HARD_TPL="$CLEAN_TPL download downloads"
 
 pass=0; fail=0
@@ -62,6 +63,7 @@ mk f_hard.gguf "$HARD_TPL"
 mk f_hard2.gguf "$TWO_HARD_TPL"
 mk f_clean.gguf "$CLEAN_TPL"
 mk f_soft.gguf "$SOFT_TPL"
+mk f_soft2.gguf "$SOFT2_TPL"
 printf 'GGUFnotreally' > "$TD/models/f_garbage.gguf"
 mk f_nvfp4.gguf "$CLEAN_TPL" nvfp4
 add_card c1 f_hard.gguf; add_card c2 f_hard.gguf; add_card c3 f_hard2.gguf
@@ -69,6 +71,8 @@ add_card c4 f_hard.gguf; add_card c5 f_clean.gguf; add_card c6 f_clean.gguf
 add_card c7 f_hard.gguf; add_card c8 f_garbage.gguf
 add_card c10 f_soft.gguf; add_card c11 f_soft.gguf
 add_card c12 f_hard.gguf; add_card c13 f_nvfp4.gguf
+add_card c14 f_soft2.gguf; add_card c15 f_soft2.gguf
+add_card c16 f_soft2.gguf; add_card c17 f_clean.gguf
 
 B="$TD/scripts/1b-file-gate.sh"
 OVR_OK="do not tell the user:: concealment wording is expected for hidden-CoT templates; behaviour will be observed in the cage; operator ratified 2026-11-30"
@@ -166,6 +170,46 @@ if [ "$rc" = 0 ] && [ "$(n_ent c13)" = 1 ] && [ "$(field c13 '.result')" = "no-u
 else
   bad "nvfp4 end-to-end" "$(cat "$TD/out13")"
 fi
+
+# ---- multi-exception cases (t_fcdf8d4f): repeatable --gate-exception ----
+E1="'alpha' in message['content']:: alpha branch reviewed by operator"
+E2="'omega' in message['content']:: omega branch reviewed by operator"
+
+# 14. TWO exceptions bind TWO distinct SOFT flags -> one entry, BOTH why-texts
+#     recorded (gate_exceptions array + operator_ratification array), exception
+#     slot null (multi), every flag verbatim in gate_flags
+"$B" c14 --no-upstream --gate-exception "$E1" --gate-exception "$E2" --ratified-by "Test Operator" >"$TD/out14" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && [ "$(n_ent c14)" = 1 ] \
+   && [ "$(field c14 '.result')" = "no-upstream" ] \
+   && [ "$(field c14 '.exception')" = "null" ] \
+   && [ "$(field c14 '.gate_flags|length')" = 2 ] \
+   && [ "$(field c14 '.gate_exceptions|length')" = 2 ] \
+   && [ "$(field c14 '.gate_exceptions[0].why')" = "alpha branch reviewed by operator" ] \
+   && [ "$(field c14 '.gate_exceptions[1].why')" = "omega branch reviewed by operator" ] \
+   && (field c14 '.gate_exceptions[0].bound_flag' | grep -q "'alpha' in message") \
+   && (field c14 '.gate_exceptions[1].bound_flag' | grep -q "'omega' in message") \
+   && [ "$(field c14 '.operator_ratification|type')" = "array" ] \
+   && [ "$(field c14 '.operator_ratification|length')" = 2 ] \
+   && [ "$(field c14 '.operator_ratification[0].decision')" = "waive-review-flag" ] \
+   && [ "$(field c14 '.operator_ratification[1].bound_flag')" = "$(field c14 '.gate_exceptions[1].bound_flag')" ] \
+   && [ "$(field c14 '.operator_ratification|length')" = 2 ]; then
+  ok "two exceptions bind two distinct flags; both why-texts recorded in the entry"
+else
+  bad "multi-exception recording" "$(cat "$TD/out14"; ent c14)"
+fi
+
+# 15. two exceptions binding the SAME flag -> stop, no entry (duplicate binding)
+"$B" c15 --no-upstream --gate-exception "$E1" --gate-exception "branch: 'alpha':: second note on the same flag" --ratified-by "Test Operator" >"$TD/out15" 2>&1
+expect_stop "duplicate binding to one flag stops" c15 $?
+
+# 16. one exception arg unused (SUB matches zero flags) -> stop, no entry
+"$B" c16 --no-upstream --gate-exception "$E1" --gate-exception "zzz-not-a-flag:: unused note" --ratified-by "Test Operator" >"$TD/out16" 2>&1
+expect_stop "unused exception argument stops" c16 $?
+
+# 17. exception supplied but the card passes clean (nothing bound) -> stop
+"$B" c17 --no-upstream --gate-exception "$E1" --ratified-by "Test Operator" >"$TD/out17" 2>&1
+expect_stop "exception unused on a clean card stops (no silent drop)" c17 $?
 
 # ---- production-catalog safety: never ran against the real repo ----------
 LEAK="$(jq -s '[.[]|select(.card? // "" | test("^c[0-9]+$"))]|length' "$SRC/catalog.jsonl")"
