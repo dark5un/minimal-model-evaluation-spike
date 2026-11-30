@@ -20,7 +20,10 @@ and report in this repo.
 | report | jq (system) | local --version |
 
 Trust posture: single named source (official Qwen org on HF) + hash pin +
-format lockdown (GGUF, no code-at-load). The second-source cross-check
+format lockdown (GGUF, no code-at-load) + content gate (the file's envelope
+must be internally exact, and its template and special-token set must
+match the OPERATOR-PINNED upstream — the file's own claim is only
+compared, never trusted — see THREAT-MODEL.md). The second-source cross-check
 from `open-model-intake` (B3) applies to vendors that publish one way or
 the other; for a first-party GGUF repo this is noted as a gap, not hidden.
 
@@ -40,6 +43,25 @@ run-time network (cage-net internal). The run-time cage has no egress.
 ## Steps and gates (scripts, in order)
 
 1. `01-cage.sh` — networks, squid container up, cage image built.
+1b. file gate (inside `00-newcard.sh`, after weights, before serve) —
+    `tools/gguf-file-gate.py`, four gating checks: magic bytes; exact
+    envelope (no stray bytes after the tensors, zero padding); template
+    compared byte-for-byte against the operator-PINNED upstream
+    (tokenizer_config.json or chat_template.jinja; mismatch = flag +
+    recorded diff, not auto-fail), with an always-on rule classifier in
+    two tiers — HARD signatures (self-extraction, shell, fake authority,
+    hidden URLs, published gadget strings) fail regardless of equality;
+    SOFT shapes (content-conditioned branches, which official ChatML
+    templates legitimately contain) record a flag for the exception
+    path; and the special-token set (added tokens + control flags)
+    compared against upstream — extra or altered control tokens fail,
+    other added-token diffs take the exception path. The file's own
+    origin claim is printed as a note, never a verdict input. Cards
+    with an explicit --no-upstream run only the first three (never
+    automatic on a failed fetch). Verdict lands in catalog.jsonl as
+    kind:"file-gate"; FAIL stops the card. Deliberately minimal: the
+    patterns seen in the wild, not the whole known surface. Why: see
+    THREAT-MODEL.md — a hash proves delivery, not sanity.
 2. `02-serve.sh` — llama-server on 10.40.0.1:8080; log to logs/.
 3. `03-preflight.sh` — host-side curl: does the endpoint emit well-formed
    tool_calls? PASS: valid `tool_calls` JSON in response. Serving failure
@@ -78,6 +100,22 @@ does) or its base URL must be repointed. 04-probes.sh answers it.
   Topology above.
 - 2026-11-28 (session 1): 3B card interface = text, decided by the 03
   preflight (no native tool_calls). Card states the interface.
+- 2026-11-30 (session 2): file gate adopted for all GGUF cards. Trigger:
+  live campaigns hiding trojans after the last tensor and arming chat
+  templates (Nov 2026: two repos with appended trojans + later template
+  swaps, three with agent-hijacking templates armed from upload), plus
+  template-backdoor research
+  (18 models, 4 engines) showing evaluations can measure an invisible
+  wrapper instead of the model. Scope decided: text-to-text GGUF only,
+  deterministic checks only, no LLM judging a model; v1 gate runs exactly
+  four gating checks (magic, envelope, template equality + always-on
+  classifier, special-token set) — the patterns seen in the wild, not the
+  whole known surface. Batch1 backfill runs
+  as appended dated entries; existing evidence is never rewritten.
+- 2026-11-30 (session 2): independent software-lead review gates every
+  critical step (docs, gate tool + selftests, wiring, backfill) before any
+  commit; reviewer sees the goal docs, fail-closed, max two fix loops,
+  pushes need both reviewer PASS and operator go-ahead.
 - 2026-11-28 (session 3): 7B card (token qwen2.5-coder-7b-q4_k_m) interface = text — 03-preflight-
   qwen2.5-coder-7b-q4_k_m.json shows 7B also fails native tool_calls (fenced pseudo-JSON as
   content), so the twin stays single-variable (model only).

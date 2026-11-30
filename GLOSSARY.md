@@ -98,6 +98,25 @@ the session that made them.
   next step: D1/S1 (cage conformance), 03 preflight (serving vs model,
   informs interface choice), secret-gate (pre-push hygiene). A gate
   failure STOPS the pipeline with a recorded reason.
+- file gate (gate 1b) — the content check of a GGUF before it is served
+  (tools/gguf-file-gate.py). Four gating checks: magic bytes; exact
+  envelope; template byte-for-byte equality vs the OPERATOR-PINNED
+  upstream (tokenizer_config.json or chat_template.jinja; mismatch =
+  flag + recorded diff, not auto-fail) together with its always-on
+  two-tier rule classifier (HARD signatures = fail regardless of
+  equality; SOFT structural shapes = flag via the exception path); and
+  the special-token set (added tokens + control flags) vs upstream —
+  control-token diffs fail, other added-token diffs take the exception
+  path. The file's own origin claim is printed as a note, never a
+  verdict input. Explicit --no-upstream cards run only magic, envelope
+  and the classifier (never automatic on a failed fetch). v1 scope is
+  exactly these four checks — the patterns seen in the wild, not the
+  whole known surface. Verdict field `result`: pass |
+  pass-with-exception | fail | no-upstream. A pass speaks ONLY to the
+  envelope and the template/tokenizer layer — never to the weights.
+- lineage: unverified — card label when no pinned upstream reference
+  exists; checks 1, 2 and 3b still run, and the label appears in every
+  report mentioning the card. Never applied silently.
 - interface — how tool actions are carried: native (API tool_calls) vs
   text (```mswea_bash_command blocks parsed from content). Part of the
   card tuple: different interface = different measurement. The runner

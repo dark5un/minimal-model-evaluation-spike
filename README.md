@@ -56,6 +56,18 @@ One more variable we pin per model: the tool interface. Small models fail
 native tool calling often enough that every batch card ran in text mode.
 The interface changes what you measure, so it is recorded on every card.
 
+And one more thing we now verify is content, not just bytes. A file hash
+proves the download arrived; it says nothing about the chat template, the
+tokenizer, or hidden bytes after the weights. A November 2026 campaign
+used exactly that: trojans appended after the last tensor, armed days
+later by a chat-template swap; separate research showed trigger-gated
+template backdoors working across 18 models and 4 inference engines. A
+deterministic file gate (adopted 2026-11-30, landing with batch2) runs
+before every card is served and its verdict is recorded like every other
+card fact; see `THREAT-MODEL.md`. Batch1's 21 pinned cards get the same
+gate as appended, dated evidence, without rewriting what was already
+reported.
+
 ## Reproducing it
 
 You need an x86-64 CPU with AVX2, at least 32 GB RAM for the 27-30B cards,
