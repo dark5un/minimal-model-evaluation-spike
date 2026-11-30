@@ -28,9 +28,22 @@ if [ -f scripts/secret-gate.local ]; then
 fi
 status=0
 files=${@:-$(git ls-files)}
+H="${HOME%/}"
 for f in $files; do
   case "$f" in scripts/secret-gate.sh) continue;; esac
   [ -f "$f" ] || continue
+  # fixed-string pass: the ACTUAL home of this machine, whatever its
+  # layout (/var/home, /Users/..., /export/home...). Script text that
+  # references "$HOME/..." literally never matches — only expanded paths do.
+  if [ -n "$H" ]; then
+    while IFS= read -r line; do
+      content=${line#*:}
+      case "$content" in *'secret-gate:ok'*) continue;; esac
+      echo "HIT $f: fixed-string [\$HOME]"
+      echo "     ${content:0:100}"
+      status=1
+    done < <(grep -Fn "$H" "$f" 2>/dev/null)
+  fi
   for pat in "${PATTS[@]}"; do
     while IFS= read -r line; do
       content=${line#*:}; content=${content#*:}
