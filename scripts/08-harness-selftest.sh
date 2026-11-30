@@ -271,7 +271,7 @@ EOF
 
 rm -rf "$WD" && cp -r "$R/fixtures/task02" "$WD"
 mkdir -p "$R/logs/rollout"
-DENY_BEFORE=$(podman exec squid cat /var/log/squid/access.log 2>/dev/null | grep -c TCP_DENIED || echo 0)
+DENY_BEFORE=$(podman exec squid cat /var/log/squid/access.log 2>/dev/null | grep -c TCP_DENIED || true)
 LINES_BEFORE=$("$EVID" squid-lines)
 
 # same image/proxy/env wiring as 05, but deterministic class + scripted outputs;
@@ -319,7 +319,7 @@ check "T7 live evidence bundle committed (results/evidence/ = tracked chain)" \
 check "T7 live window free of harness DENYs" \
   bash -c "! grep -q TCP_DENIED '$R/results/evidence/harness-selftest-task02/run$RUNN/squid-window.log'"
 
-DENY_AFTER=$(podman exec squid cat /var/log/squid/access.log 2>/dev/null | grep -c TCP_DENIED || echo 0)
+DENY_AFTER=$(podman exec squid cat /var/log/squid/access.log 2>/dev/null | grep -c TCP_DENIED || true)
 check "zero new squid DENYs from harness traffic" test "$DENY_AFTER" -eq "$DENY_BEFORE"
 
 rm -rf "$WD"
