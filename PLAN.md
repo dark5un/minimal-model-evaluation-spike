@@ -53,9 +53,10 @@ run-time network (cage-net internal). The run-time cage has no egress.
     hidden URLs, published gadget strings) fail regardless of equality;
     SOFT shapes (content-conditioned branches, which official ChatML
     templates legitimately contain) record a flag for the exception
-    path; and the special-token set (added tokens + control flags)
-    compared against upstream — extra or altered control tokens fail,
-    other added-token diffs take the exception path. The file's own
+    path; and the CONTROL-token set (GGUF type-3 tokens) vs upstream
+    special=true — any difference fails; non-control added-token lists
+    are not compared (different objects in the two formats; proven to
+    produce false alarms). The file's own
     origin claim is printed as a note, never a verdict input. Cards
     with an explicit --no-upstream run only the first three (never
     automatic on a failed fetch). Verdict lands in catalog.jsonl as

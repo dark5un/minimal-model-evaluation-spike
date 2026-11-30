@@ -105,9 +105,10 @@ the session that made them.
   flag + recorded diff, not auto-fail) together with its always-on
   two-tier rule classifier (HARD signatures = fail regardless of
   equality; SOFT structural shapes = flag via the exception path); and
-  the special-token set (added tokens + control flags) vs upstream —
-  control-token diffs fail, other added-token diffs take the exception
-  path. The file's own origin claim is printed as a note, never a
+  the CONTROL-token set (GGUF type-3) vs upstream special=true —
+  any difference fails; non-control added-token lists are not
+  compared (the two formats enumerate different objects — proven to
+  yield false alarms). The file's own origin claim is printed as a note, never a
   verdict input. Explicit --no-upstream cards run only magic, envelope
   and the classifier (never automatic on a failed fetch). v1 scope is
   exactly these four checks — the patterns seen in the wild, not the

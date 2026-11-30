@@ -120,7 +120,10 @@ Checks, in order — the same numbering as the implementation plan:
 1. Magic bytes: exactly GGUF. Rejects llamafiles, legacy formats, ZIP
    polyglots, and pointer stubs masquerading as models.
 2. Envelope exact — where the tensors must end equals where the file ends,
-   padding is zero, offsets are contiguous, declared arrays are bounded.
+   padding is zero (header gap, between tensors, after the last tensor),
+   offsets are contiguous, declared arrays are bounded. A GGUF with zero
+   tensors (tokenizer-only stub) is rejected: the v1 gate accepts full
+   models only.
 3. Template equality against the pinned upstream — either source the
    upstream ships (`tokenizer_config.json` inline or a separate
    `chat_template.jinja`; the gate records which), compared byte-for-byte.
@@ -140,14 +143,19 @@ Checks, in order — the same numbering as the implementation plan:
      templates contain one that is upstream's own choice). A hit is a
      recorded flag following the same reviewed-exception path as a
      template mismatch — never a silent pass, never a silent fail.
-4. Special tokens equal upstream. The one dangerous field: the added
-   tokens list and their special/control flags, read from upstream's
-   tokenizer_config.json (added_tokens_decoder). Extra or altered
-   CONTROL tokens are a hard fail (role-forgery vector); diffs in
-   non-control added tokens follow the reviewed-exception path. The
-   rest of the
+4. Special tokens equal upstream. The one dangerous field: the set of
+   CONTROL tokens — those marked control (type 3) in the GGUF's
+   token_type table — versus the special=true set in upstream's
+   tokenizer_config.json (added_tokens_decoder). A difference is a hard
+   fail (role-forgery vector). Non-control added-token lists are NOT
+   compared: the two formats enumerate different objects (vocab deltas
+   vs all specials), and that comparison was proven to produce false
+   alarms, not findings. The rest of the
    tokenizer — and any architecture fields — are NOT compared in v1:
-   deliberate scope line, not an oversight. The wild incidents all used
+   deliberate scope line, not an oversight. If either side lacks the
+   data to compare (GGUF without token metadata, refs without
+   added_tokens_decoder), the verdict records "not-comparable" as a
+   review flag — never a silent equal. The wild incidents all used
    the template and the tail; control tokens are what let template text
    forge roles, so they are the one extra field that earns its place.
 5. (printed, not gating) The file's own "made from X" metadata vs the
@@ -178,6 +186,11 @@ and whose file gets the same treatment even though no task ran — as new
 dated catalog entries. It appends — it does not rewrite batch1's evidence
 or reports. Any backfilled failure surfaces as a correction note and an
 explicit operator decision about re-reporting.
+
+The classifier is a floor, not a ceiling: deliberately split Jinja
+literals ({{'do'}}{{'wnload'}}) evade substring rules, and no static
+check sees what the weights will do with an instruction — only what the
+template text and structure say.
 
 ## Sources
 

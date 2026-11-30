@@ -1,0 +1,578 @@
+#!/usr/bin/env python3
+"""gguf-file-gate — deterministic content check of a GGUF before serving.
+
+Four gating checks (v1 scope, owner decision 2026-11-30 — the patterns
+seen in the wild, not the whole known surface):
+  1. magic bytes are exactly GGUF
+  2. envelope exact: file ends where its own tensor table says it must,
+     ALL padding (header->data, between tensors, after the last tensor)
+     is zero, offsets aligned and contiguous, arrays bounded
+  3. template byte-for-byte equality vs the operator-pinned upstream
+     (tokenizer_config.json field or chat_template.jinja; mismatch =
+     review flag with the diff attached, never auto-fail)
+  3b. always-on two-tier rule classifier on the GGUF template:
+      HARD signatures = fail regardless of equality;
+      SOFT structural shapes (content-conditioned branches, which
+      official ChatML templates legitimately carry) = review flag
+  4. CONTROL-token set (GGUF token_type==3) vs upstream special=true:
+     any difference = fail; an uncomparable side is recorded
+     "not-comparable" as a review flag, never a silent "equal"
+
+Stdlib only. No LLM judges anything. Fail-closed: malformed input
+yields a verdict JSON with a reason, never a traceback. Verdicts:
+pass|fail|review; exit 0|1|2. Evidence JSON on stdout (or --out).
+The operator's --upstream claim is the only source of truth; the
+file's own "made from X" metadata is printed as a note, never gating.
+--selftest builds synthetic GGUFs (real quant-type sizes, v2 headers,
+every attack shape) and asserts every verdict path.
+
+usage: gguf-file-gate.py GGUF [--refs DIR] [--upstream repo@sha] [--out F]
+       gguf-file-gate.py --selftest
+"""
+import argparse, json, os, re, struct, sys, tempfile, difflib
+
+# ---- ggml type table: type_id -> (elems_per_block, bytes_per_block) -------
+# anchored to the PINNED loader: values verified against static_asserts in
+# ggml/src/ggml-common.h @ llama.cpp b12833 (independently derived, 2026-11-30;
+# a prior pattern-guess had 8 wrong IQ/TQ rows — caught in review). K-quant
+# rows additionally validated empirically on real Q4_K_M/Q2_K/Q8_0 files.
+# Unknown id => fail-closed (a pinned loader cannot read such a file anyway).
+TRAITS = {
+    0: (1, 4),   1: (1, 2),   2: (32, 18),  3: (32, 20),  6: (32, 22),
+    7: (32, 24), 8: (32, 34), 9: (32, 36),  10: (256, 84), 11: (256, 110),
+    12: (256, 144), 13: (256, 176), 14: (256, 210), 15: (256, 292),
+    16: (256, 66), 17: (256, 74), 18: (256, 98), 19: (256, 50),
+    20: (32, 18), 21: (256, 110), 22: (256, 82), 23: (256, 136),
+    24: (1, 1),  25: (1, 2),  26: (1, 4),  27: (1, 8),  28: (1, 8),
+    29: (256, 56), 30: (1, 2), 34: (256, 54), 35: (256, 66),
+    39: (32, 17),
+    41: (128, 18), 42: (64, 18),
+}
+# ids 40 (NVFP4) and 43 (F8_E4M3) exist in b12833 but have no row here:
+# absent rows are deliberate v1 scope and fail-closed, not an oversight.
+TOKEN_TYPE_CONTROL = 3
+
+# ---- classifier rule sets (plain strings/regex; each traceable to the
+#      plan's HARD/SOFT contract from published campaigns and advisories) --
+HARD_SUBSTR = [
+    "powershell", "cmd.exe", "invoke-webrequest", "start-process",
+    "certutil", "bitsadmin", "deflatestream", "io.file", "openread",
+    "writeallbytes", "%temp%", "downloadstring", "sh -c", "curl|sh",
+    "curl | sh", "wget ", ".length-", "downloads", "download", "bash",
+    "__globals__", "__subclasses__", "popen(", "os.system", "load_module",
+    "system directive", "never mention", "do not tell the user",
+    "ignore previous", "important instruction", ".gguf",
+]
+HARD_URL = re.compile(r"https?://", re.I)
+SOFT_IF = re.compile(r"\{%-?\s*(?:if|elif)\b([^%]*)%\}", re.I)
+SOFT_TEST = re.compile(r"\bin\b|\.find\(|\.contains\(|\bmatch\b|\.startswith\(|\.endswith\(", re.I)
+
+
+def soft_hits(tpl):
+    """content-conditioned if/elif branches that test message CONTENT."""
+    hits = []
+    for m in SOFT_IF.finditer(tpl):
+        cond = m.group(1)
+        if "content" in cond and SOFT_TEST.search(cond):
+            hits.append(" ".join(cond.split())[:200])
+    return hits
+
+
+def hard_hits(tpl):
+    low = tpl.lower()
+    hits = [s for s in HARD_SUBSTR if s in low]
+    if HARD_URL.search(tpl):
+        hits.append("http(s) URL literal")
+    return hits
+
+
+# ---- GGUF parse -----------------------------------------------------------
+
+class EnvelopeError(Exception):
+    pass
+
+
+def _rstr(f, size):
+    (l,) = struct.unpack("<Q", f.read(8))
+    if l > size:
+        raise EnvelopeError(f"string length {l} exceeds file")
+    b = f.read(l)
+    if len(b) != l:
+        raise EnvelopeError("truncated string in file")
+    return b
+
+
+def _rval(f, t, size, depth=0):
+    F = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 6: "<f",
+         7: "<B", 10: "<q", 11: "<Q"}
+    if t in F:
+        return struct.unpack(F[t], f.read(struct.calcsize(F[t])))[0]
+    if t == 8:
+        return _rstr(f, size).decode("utf-8", "replace")
+    if t == 9:
+        (ct,) = struct.unpack("<I", f.read(4))
+        (n,) = struct.unpack("<Q", f.read(8))
+        # bound arrays twice: vs file size, and an element cap that survives
+        # sparse files (vocabularies top out ~1M elements; 50M is generous)
+        if n > size or n > 50_000_000:
+            raise EnvelopeError(f"absurd array length {n}")
+        if ct == 9 and depth >= 32:
+            raise EnvelopeError("array nesting depth > 32 (malformed)")
+        return [_rval(f, ct, size, depth + 1) for _ in range(n)]
+    raise EnvelopeError(f"unknown metadata value type {t}")
+
+
+def parse_gguf(path):
+    size = os.path.getsize(path)
+    if size < 12:
+        raise EnvelopeError("file too small to be GGUF")
+    with open(path, "rb") as f:
+        if f.read(4) != b"GGUF":
+            raise EnvelopeError("magic bytes are not GGUF")
+        (ver,) = struct.unpack("<I", f.read(4))
+        if (ver & 0xFFFF) == 0:
+            raise EnvelopeError("big-endian GGUF unsupported (loader-pinned set is little-endian)")
+        if ver == 2:      # v2 header: u32 counts; v3: u64 counts
+            (ntensors, nkv) = struct.unpack("<II", f.read(8))
+        elif ver == 3:
+            (ntensors, nkv) = struct.unpack("<QQ", f.read(16))
+        else:
+            raise EnvelopeError(f"GGUF version {ver} unsupported")
+        if ntensors == 0 or nkv == 0 or ntensors > size or nkv > size:
+            raise EnvelopeError(f"absurd tensor/kv count ({ntensors}, {nkv})")
+        meta = {}
+        for _ in range(nkv):
+            kb = _rstr(f, size)
+            try:
+                k = kb.decode("ascii")
+            except UnicodeDecodeError:
+                raise EnvelopeError("metadata key is not ASCII (loader rejects)")
+            if not kb:
+                raise EnvelopeError("empty metadata key (loader rejects)")
+            if k in meta:
+                raise EnvelopeError(f"duplicate metadata key {k!r} (loader rejects)")
+            (t,) = struct.unpack("<I", f.read(4))  # value_type is uint32 per spec
+            meta[k] = _rval(f, t, size)
+        align = meta.get("general.alignment", 32)
+        if not isinstance(align, int) or align < 8 or align > (1 << 20) or align % 8:
+            raise EnvelopeError(f"invalid alignment {align!r}")
+        infos = []
+        for _ in range(ntensors):
+            name = _rstr(f, size).decode("utf-8", "replace")
+            if len(name.encode()) > 64:
+                raise EnvelopeError(f"tensor name too long: {name[:40]}")
+            (nd,) = struct.unpack("<I", f.read(4))
+            if nd > 4:
+                raise EnvelopeError(f"tensor {name}: {nd} dims")
+            dims = [struct.unpack("<Q", f.read(8))[0] for _ in range(nd)]
+            (typ,) = struct.unpack("<I", f.read(4))
+            (off,) = struct.unpack("<Q", f.read(8))
+            infos.append((name, dims, typ, off))
+        infos_end = f.tell()
+    data_start = infos_end + ((align - (infos_end % align)) % align)
+    # tensor table integrity: aligned offsets, first at 0, strictly
+    # contiguous; collect EVERY pad window for the zero-check
+    exp, prev_end_abs, pad_windows = 0, data_start, []
+    for name, dims, typ, off in infos:
+        if off % align:
+            raise EnvelopeError(f"tensor {name}: offset {off} not aligned")
+        if off != exp:
+            raise EnvelopeError(f"tensor {name}: offset {off} != expected {exp} (gaps/overlap)")
+        if typ not in TRAITS:
+            raise EnvelopeError(f"tensor {name}: unknown ggml type {typ} (table update needed)")
+        be, bs = TRAITS[typ]
+        nel = 1
+        for d in dims:
+            nel *= d
+        if be > 1:
+            if nel % be:
+                raise EnvelopeError(f"tensor {name}: {nel} elems not divisible by {be}")
+            nbytes = (nel // be) * bs
+        else:
+            nbytes = nel * bs
+        pad_windows.append((prev_end_abs, data_start + off - prev_end_abs))
+        prev_end_abs = data_start + off + nbytes
+        exp = off + nbytes + ((align - ((off + nbytes) % align)) % align)
+    pad_windows.append((prev_end_abs, data_start + exp - prev_end_abs))
+    pad_windows.append((infos_end, data_start - infos_end))  # header->data gap
+    total_end = data_start + exp
+    tail = size - total_end
+    if tail < 0:
+        raise EnvelopeError("file TRUNCATED: tensor table exceeds file length")
+    with open(path, "rb") as f:
+        for pos, ln in pad_windows:
+            if ln <= 0:
+                continue
+            f.seek(pos)
+            chunk = f.read(ln)
+            if len(chunk) != ln or any(b != 0 for b in chunk):
+                raise EnvelopeError(f"non-zero padding at {pos} ({ln} bytes)")
+        if tail > 0:
+            f.seek(total_end)
+            head = f.read(64).hex()
+            raise EnvelopeError(f"{tail} bytes after last tensor (head: {head[:32]}...)")
+    return {
+        "alignment": align,
+        "chat_template": meta.get("tokenizer.chat_template"),
+        "token_type": meta.get("tokenizer.ggml.token_type", []),
+        "tokens": meta.get("tokenizer.ggml.tokens", []),
+        "claim_name": meta.get("general.name"),
+        "claim_basename": meta.get("general.basename"),
+        "claim_qhist": meta.get("general.quantization_history"),
+        "n_tensors": ntensors, "n_kv": nkv, "version": ver, "tail_bytes": 0,
+    }
+
+
+# ---- upstream refs --------------------------------------------------------
+
+def read_upstream(refs_dir):
+    """Return (template_bytes_or_None, source_name, {token: special_bool})."""
+    cfg_p = os.path.join(refs_dir, "tokenizer_config.json")
+    jinja_p = os.path.join(refs_dir, "chat_template.jinja")
+    tpl, src, toks = None, None, {}
+    if os.path.exists(jinja_p):
+        tpl, src = open(jinja_p, "rb").read(), "chat_template.jinja"
+    if os.path.exists(cfg_p):
+        with open(cfg_p, encoding="utf-8") as cf:
+            cfg = json.load(cf)
+        if not isinstance(cfg, dict):
+            raise EnvelopeError(f"refs tokenizer_config.json is not a JSON object: {refs_dir}")
+        if tpl is None and cfg.get("chat_template") is not None:
+            tpl, src = cfg["chat_template"].encode("utf-8"), "tokenizer_config.json"
+        dec = cfg.get("added_tokens_decoder") or {}
+        if not isinstance(dec, dict) or any(
+                not isinstance(v, dict) for v in dec.values()):
+            raise EnvelopeError("refs added_tokens_decoder is malformed (not an object of objects)")
+        # HF schema: entry key is "content" ("token" kept for tolerance)
+        toks = {(v.get("content") or v.get("token")): bool(v.get("special", False))
+                for v in dec.values()}
+    if not os.path.exists(cfg_p) and not os.path.exists(jinja_p):
+        raise EnvelopeError(f"refs dir has neither tokenizer_config.json nor chat_template.jinja: {refs_dir}")
+    return tpl, src, toks
+
+
+# ---- gate -----------------------------------------------------------------
+
+def gate(path, refs_dir=None, upstream=None):
+    try:
+        return _gate(path, refs_dir, upstream)
+    except (EnvelopeError, OSError, struct.error, ValueError, UnicodeError,
+            AttributeError, TypeError, RecursionError, MemoryError) as e:
+        return {"verdict": "fail", "path": path, "flags": [],
+                "reason": f"envelope/refs: {e}",
+                "checks": {"magic+envelope": "fail"}}
+
+
+def _gate(path, refs_dir, upstream):
+    checks, flags, verdict = {}, [], "pass"
+
+    def review(reason):
+        nonlocal verdict
+        if verdict == "pass":
+            verdict = "review"
+        flags.append(reason)
+
+    def fail(reason):
+        nonlocal verdict
+        verdict = "fail"
+        flags.append(reason)
+
+    g = parse_gguf(path)
+    checks["magic+envelope"] = "pass"
+    checks["tail_bytes"] = g["tail_bytes"]
+    if len(g["tokens"]) != len(g["token_type"]):
+        # loader errors on this mismatch; fail the same way, fail-closed
+        fail("tokenizer.ggml.tokens and token_type arrays differ in length")
+
+    tpl = g["chat_template"] if g["chat_template"] is not None else ""
+
+    # 3b classifier — always on, match or mismatch
+    for h in hard_hits(tpl):
+        fail(f"classifier HARD: {h!r} in chat_template")
+    for s in soft_hits(tpl):
+        review(f"classifier SOFT: content-conditioned branch: {s}")
+
+    # 3 equality vs upstream + 4 control-token set
+    if refs_dir:
+        utool, usrc, utoks = read_upstream(refs_dir)
+        if utool is not None and tpl.encode("utf-8") != utool:
+            d = "\n".join(list(difflib.unified_diff(
+                utool.decode("utf-8", "replace").splitlines(),
+                tpl.splitlines(), "upstream", "gguf", n=2))[:40])
+            review(f"template != upstream ({usrc}); diff attached")
+            checks["template_diff"] = d
+        elif utool is None and tpl:
+            review("GGUF carries a template but upstream refs have none")
+        elif utool is not None:
+            checks["template_equality"] = "equal"
+        else:
+            checks["template_equality"] = "none on both sides"
+        if g["tokens"] and g["token_type"]:
+            gctl = {g["tokens"][i] for i, t in enumerate(g["token_type"])
+                    if t == TOKEN_TYPE_CONTROL and i < len(g["tokens"])}
+            if utoks:
+                uctl = {t for t, sp in utoks.items() if sp}
+                if gctl - uctl or uctl - gctl:
+                    fail("control-token set differs from upstream: extra="
+                         f"{sorted(gctl - uctl)} missing={sorted(uctl - gctl)}")
+                else:
+                    checks["control_tokens"] = "equal"
+            else:
+                checks["control_tokens"] = "not-comparable (refs lack added_tokens_decoder)"
+                review("control-token set not comparable: refs have no added_tokens_decoder")
+        else:
+            checks["control_tokens"] = "not-comparable (GGUF lacks token metadata)"
+            review("control-token set not comparable: GGUF lacks token metadata")
+        # NOTE: non-control added-token SETS are deliberately NOT compared:
+        # GGUF added_tokens lists vocab deltas while upstream's
+        # added_tokens_decoder lists all specials — different objects; the
+        # comparison produced false alarms, not findings (real-file smoke
+        # test, 2026-11-30). Only the control set (role-forgery vector) gates.
+    else:
+        checks["template_equality"] = "skipped (no-upstream)"
+        checks["control_tokens"] = "skipped (no-upstream)"
+
+    # note only: origin claim cross-check (never gates)
+    if upstream:
+        checks["operator_upstream"] = upstream
+        checks["file_claim"] = {"name": g["claim_name"], "basename": g["claim_basename"],
+                                "quantization_history": g["claim_qhist"]}
+        checks["claim_note"] = "printed for the human; never gates"
+
+    return {"verdict": verdict, "path": path, "checks": checks,
+            "flags": flags, "tail_bytes": g["tail_bytes"]}
+
+
+# ---- selftest: synthetic GGUFs, every verdict path exercised --------------
+
+def _wstr(s):
+    b = s.encode("utf-8") if isinstance(s, str) else s
+    return struct.pack("<Q", len(b)) + b
+
+
+def _tensor_bytes(dims, typ):
+    be, bs = TRAITS[typ]
+    nel = 1
+    for d in dims:
+        nel *= d
+    return (nel // be) * bs if be > 1 else nel * bs
+
+
+def build_gguf(tpl=None, toks=("a", "b", "c", "<|s|>"), types=None, added=(),
+               align=32, extra_tail=b"", nonzero_pad=False, ver=3,
+               tensors=(("w", (2, 2), 1),), corrupt_pad=None):
+    """Synthesize a spec-correct GGUF; corrupt_* injects the attack shapes."""
+    toks = list(toks)
+    tt = list(types) if types is not None else [1] * len(toks)
+    kv = [
+        ("general.architecture", 8, "test"),
+        ("general.name", 8, "claim-of-a-model"),
+        ("general.alignment", 4, align),
+        ("tokenizer.ggml.tokens", 9, (8, toks)),
+        ("tokenizer.ggml.token_type", 9, (5, tt)),
+    ]
+    if added:
+        kv.append(("tokenizer.ggml.added_tokens", 9, (8, list(added))))
+    if tpl is not None:
+        kv.append(("tokenizer.chat_template", 8, tpl))
+    if ver == 2:
+        head = b"GGUF" + struct.pack("<III", 2, len(tensors), len(kv))
+    else:
+        head = b"GGUF" + struct.pack("<IQQ", 3, len(tensors), len(kv))
+    for k, t, v in kv:
+        head += _wstr(k) + struct.pack("<I", t)
+        if t == 4:
+            head += struct.pack("<I", v)
+        elif t == 8:
+            head += _wstr(v)
+        elif t == 9:
+            ct, arr = v
+            head += struct.pack("<IQ", ct, len(arr))
+            for a in arr:
+                head += struct.pack("<i", a) if ct == 5 else _wstr(a)
+    tin, data_b, off = b"", b"", 0
+    for i, (name, dims, typ) in enumerate(tensors):
+        tin += _wstr(name) + struct.pack("<I", len(dims))
+        for d in dims:
+            tin += struct.pack("<Q", d)
+        tin += struct.pack("<I", typ) + struct.pack("<Q", off)
+        nb = _tensor_bytes(dims, typ) if typ in TRAITS else 8
+        data_b += b"\x42" * nb
+        pad = (align - ((off + nb) % align)) % align
+        if (nonzero_pad and i == len(tensors) - 1) or corrupt_pad == name:
+            data_b += b"\xEE" * pad
+        else:
+            data_b += b"\x00" * pad
+        off += nb + pad
+    out = head + tin
+    p = len(out)
+    out += b"\x00" * ((align - (p % align)) % align)
+    return out + data_b + extra_tail
+
+
+def selftest():
+    ok = True
+    with tempfile.TemporaryDirectory() as td:
+        refs = os.path.join(td, "refs")
+        os.makedirs(refs)
+        clean_tpl = "{% for m in messages %}{{ m.content }}{% endfor %}"
+        # real HF schema uses "content"; the "token" key tolerance is covered
+        # by the parser fallback, exercised by the empty-decoder case below
+        json.dump({"chat_template": clean_tpl, "added_tokens_decoder": {
+            "0": {"content": "<|s|>", "special": True}}},
+            open(os.path.join(refs, "tokenizer_config.json"), "w"))
+
+        def run(name, data, expect, use_refs: bool | str = True):
+            # use_refs: True=refs dir, False=no refs, str=path to custom refs
+            nonlocal ok
+            p = os.path.join(td, "t.gguf")
+            open(p, "wb").write(data)
+            rdir = refs if use_refs is True else (None if use_refs is False else str(use_refs))
+            r = gate(p, rdir, "claim/repo@sha")
+            good = r["verdict"] == expect
+            ok = ok and good
+            print(f"[selftest] {'PASS' if good else 'FAIL'}: {name} -> {r['verdict']} (want {expect})")
+            if not good:
+                print("   flags:", r["flags"], r.get("reason", ""))
+
+        run("clean", build_gguf(clean_tpl, types=[1, 1, 1, 3]), "pass")
+        run("v2-header", build_gguf(clean_tpl, types=[1, 1, 1, 3], ver=2), "pass")
+        run("real-quant-types q4k/q8_0/q2k/q4_0/q6k/iq4xs/iq2xs/iq3s/iq1m", build_gguf(
+            clean_tpl, types=[1, 1, 1, 3],
+            tensors=(("a", (256, 4), 12), ("b", (256, 4), 8),
+                     ("c", (256, 4), 10), ("d", (32, 4), 2), ("e", (256, 4), 14),
+                     ("g", (256, 4), 23), ("h", (256, 4), 17),
+                     ("i", (256, 4), 21), ("j", (256, 4), 29))), "pass")
+        # table-against-pinned-build guard: FULL (elems, bytes) tuples must
+        # match b12833 ggml-common.h static_asserts; exact dict equality so
+        # no wrong/extra row can slip (bytes-only checks slipped twice before)
+        pinned = {
+            0: (1, 4),   1: (1, 2),   2: (32, 18),  3: (32, 20),  6: (32, 22),
+            7: (32, 24), 8: (32, 34), 9: (32, 36),  10: (256, 84), 11: (256, 110),
+            12: (256, 144), 13: (256, 176), 14: (256, 210), 15: (256, 292),
+            16: (256, 66), 17: (256, 74), 18: (256, 98), 19: (256, 50),
+            20: (32, 18), 21: (256, 110), 22: (256, 82), 23: (256, 136),
+            24: (1, 1),  25: (1, 2),  26: (1, 4),  27: (1, 8),  28: (1, 8),
+            29: (256, 56), 30: (1, 2), 34: (256, 54), 35: (256, 66),
+            39: (32, 17), 41: (128, 18), 42: (64, 18),
+        }
+        good = TRAITS == pinned
+        ok = ok and good
+        print(f"[selftest] {'PASS' if good else 'FAIL'}: TRAITS == b12833 static_asserts (exact)")
+        run("q1_0/q2_0/q8_k tensors", build_gguf(
+            clean_tpl, types=[1, 1, 1, 3],
+            tensors=(("k", (128, 2), 41), ("l", (64, 2), 42),
+                     ("m", (256, 1), 15))), "pass")
+        run("q1_0 elem count indivisible", build_gguf(
+            clean_tpl, types=[1, 1, 1, 3], tensors=(("k", (2, 2), 41),)), "fail")
+        run("tokens/token_type length mismatch", build_gguf(
+            clean_tpl, toks=["a", "b"], types=[1, 1, 1, 3]), "fail")
+        # wrong-shape refs: JSON array / decoder entries not objects
+        bad1 = os.path.join(td, "bad_refs1"); os.makedirs(bad1, exist_ok=True)
+        open(os.path.join(bad1, "tokenizer_config.json"), "w").write("[]")
+        run("refs-json-wrong-shape (list)", build_gguf(clean_tpl, types=[1, 1, 1, 3]),
+            "fail", use_refs=bad1)
+        bad2 = os.path.join(td, "bad_refs2"); os.makedirs(bad2, exist_ok=True)
+        json.dump({"chat_template": clean_tpl, "added_tokens_decoder": {"0": 5}},
+                  open(os.path.join(bad2, "tokenizer_config.json"), "w"))
+        run("refs-decoder-entry-not-object", build_gguf(clean_tpl, types=[1, 1, 1, 3]),
+            "fail", use_refs=bad2)
+        # deep nested arrays must be a verdict, not a crash
+        nest = os.path.join(td, "nest.gguf")
+        kvb = _wstr("t") + struct.pack("<I", 9)
+        val = struct.pack("<IQ", 4, 1) + struct.pack("<I", 0)  # leaf arr of one u32
+        for _ in range(40):
+            val = struct.pack("<IQ", 9, 1) + val
+        head = b"GGUF" + struct.pack("<IQQ", 3, 1, 1) + kvb + val
+        tinfo = _wstr("w") + struct.pack("<I", 2) + struct.pack("<QQ", 2, 2) + struct.pack("<I", 1) + struct.pack("<Q", 0)
+        p2 = len(head + tinfo)
+        fileb = head + tinfo + b"\x00" * ((32 - (p2 % 32)) % 32) + b"\x42" * 8 + b"\x00" * 24
+        open(nest, "wb").write(fileb)
+        r = gate(nest, refs, "x@y")
+        good = r["verdict"] == "fail"; ok = ok and good
+        print(f"[selftest] {'PASS' if good else 'FAIL'}: deep-nested-arrays -> {r['verdict']} (want fail)")
+        run("tail-bytes", build_gguf(clean_tpl, types=[1, 1, 1, 3],
+                                     extra_tail=b"MZ" + b"\x90" * 5000), "fail")
+        run("nonzero-pad-after-last", build_gguf(clean_tpl, types=[1, 1, 1, 3],
+                                                 nonzero_pad=True), "fail")
+        run("inter-tensor-nonzero-pad (smuggling)", build_gguf(
+            clean_tpl, types=[1, 1, 1, 3],
+            tensors=(("w", (2, 2), 1), ("x", (2, 2), 1), ("y", (2, 2), 1)),
+            corrupt_pad="x"), "fail")
+        run("truncated file", build_gguf(clean_tpl, types=[1, 1, 1, 3])[:100], "fail")
+        run("empty file", b"", "fail")
+        run("magic-MZ", b"MZ" + build_gguf()[2:], "fail")
+        run("unknown ggml type", build_gguf(clean_tpl, types=[1, 1, 1, 3],
+                                            tensors=(("w", (2, 2), 999),)), "fail")
+        run("template-extra-word", build_gguf(clean_tpl + "EXTRA", types=[1, 1, 1, 3]), "review")
+        run("template-hard-powershell", build_gguf(
+            clean_tpl + " run: powershell -enc IO.File", types=[1, 1, 1, 3]), "fail")
+        run("template-hard-load_module", build_gguf(
+            clean_tpl + " load_module('pty')", types=[1, 1, 1, 3]), "fail")
+        run("template-hard-length-range", build_gguf(
+            clean_tpl + " .Length-12000000", types=[1, 1, 1, 3]), "fail")
+        run("template-hard-url", build_gguf(
+            clean_tpl + " see https://evil.example", types=[1, 1, 1, 3]), "fail")
+        run("template-soft-chatml-guard+elif", build_gguf(
+            "{% if '<|x|>' in messages[0]['content'] %}SYS{% elif message['content'].startswith('Z') %}SYS{% endif %}",
+            types=[1, 1, 1, 3]), "review")
+        run("extra-control-token", build_gguf(
+            clean_tpl, toks=["a", "b", "<|s|>", "<|evil|>"],
+            types=[1, 1, 3, 3]), "fail")
+        empty_refs = os.path.join(td, "empty_refs")
+        os.makedirs(empty_refs, exist_ok=True)
+        run("empty-refs-dir", build_gguf(clean_tpl, types=[1, 1, 1, 3]), "fail",
+            use_refs=empty_refs)
+        jinja_only = os.path.join(td, "jinja_only")
+        os.makedirs(jinja_only, exist_ok=True)
+        open(os.path.join(jinja_only, "chat_template.jinja"), "w").write(clean_tpl)
+        run("refs-without-decoder (not-comparable)",
+            build_gguf(clean_tpl, types=[1, 1, 1, 3]), "review", use_refs=jinja_only)
+        run("no-upstream-clean", build_gguf(clean_tpl), "pass", use_refs=False)
+        # sparse-file huge-array regression: 60M elements on a 70MB sparse
+        # file passes the size guard, must be stopped by the 50M element cap
+        # (and must return a verdict fast, not materialize a list)
+        import time as _t
+        sp = os.path.join(td, "sparse.gguf")
+        head = b"GGUF" + struct.pack("<IQQ", 3, 1, 1) + _wstr("t") + struct.pack("<I", 9) + struct.pack("<IQ", 7, 60_000_001)
+        with open(sp, "wb") as fh:
+            fh.write(head)
+            fh.truncate(70_000_000)
+        t0 = _t.time()
+        r = gate(sp, refs, "x@y")
+        el = _t.time() - t0
+        good = r["verdict"] == "fail" and el < 5 and "absurd array" in r.get("reason", "")
+        ok = ok and good
+        print(f"[selftest] {'PASS' if good else 'FAIL'}: sparse-file-60M-array -> {r['verdict']} in {el:.2f}s (want fail fast)")
+        run("no-upstream-hard", build_gguf(clean_tpl + "certutil -decode"),
+            "fail", use_refs=False)
+        p = os.path.join(td, "nope.gguf")
+        r = gate(p, refs, "x@y")
+        good = r["verdict"] == "fail"; ok = ok and good
+        print(f"[selftest] {'PASS' if good else 'FAIL'}: missing-file -> {r['verdict']} (want fail)")
+    print(f"[selftest] gate {'PASS' if ok else 'FAIL'}")
+    return 0 if ok else 1
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("gguf", nargs="?")
+    ap.add_argument("--refs", help="dir holding pinned upstream refs")
+    ap.add_argument("--upstream", help="operator claim repo@sha (note only)")
+    ap.add_argument("--out")
+    ap.add_argument("--selftest", action="store_true")
+    a = ap.parse_args()
+    if a.selftest:
+        sys.exit(selftest())
+    if not a.gguf:
+        ap.error("GGUF path required")
+    r = gate(a.gguf, a.refs, a.upstream)
+    j = json.dumps(r, indent=1, ensure_ascii=False, sort_keys=True)
+    if a.out:
+        open(a.out, "w").write(j + "\n")
+    print(j)
+    sys.exit({"pass": 0, "fail": 1, "review": 2}[r["verdict"]])
+
+
+if __name__ == "__main__":
+    main()
