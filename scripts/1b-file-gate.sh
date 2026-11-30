@@ -5,29 +5,53 @@
 # evidence shape either way.
 # usage: 1b-file-gate.sh <card-id> [--upstream <repo>@<sha> | --no-upstream]
 #        [--gate-exception '<substring> :: <why>']
+#        [--operator-override '<substring of ONE classifier HARD flag> :: <ratification>']
+#        [--ratified-by <who>]
 # The card's repo/file/commit/sha256 come from its catalog model entry —
 # this script never guesses them and takes no second list.
 # --gate-exception binds to evidence: the substring must match EXACTLY ONE
 # flag the gate just raised; zero or several matches stop the card. A note
 # can never blanket-pass a card flagged for a different reason.
+# --operator-override (t_b03f33a5) binds ONLY to classifier HARD hits: the
+# substring must match EXACTLY ONE flag the tool raised with the
+# "classifier HARD: " prefix; review flags stay --gate-exception territory,
+# envelope/control-token fails bind nothing. A matching override records the
+# card with result "admitted-with-flags" — admission ONLY, never a verdict:
+# the pass/fail comes from observed behaviour in the cage, and the entry
+# carries gate_flags + operator_ratification so the flag is quoted beside
+# every later reported result. The override is unusable without the
+# operator_ratification payload (--ratified-by): fail-closed if missing,
+# malformed, inapplicable, or unused.
+# Every file-gate entry now records gate_flags: the verbatim flag array
+# from the evidence JSON (fixes the single-slot gap: second flags that
+# could not be re-bound are still durably on the card).
 # The GGUF's own origin claim is printed for the human; never trusted.
 # Skip-if-recorded: an existing kind:"file-gate" entry for the card ends it.
 set -euo pipefail
-R="$HOME/workspace/experiments/minimal-model-evaluation-spike"
+# GGATE_REPO/GGATE_MODELS are test seams used by scripts/1b-selftest.sh to
+# point the gate at a sandboxed catalog + model dir; unset, behaviour is
+# exactly the canonical repo. Never repoint them for production runs.
+R="${GGATE_REPO:-$HOME/workspace/experiments/minimal-model-evaluation-spike}"
 CARD="${1:?card-id}"; shift || true
-UPSTREAM=""; NO_UPSTREAM=0; GATE_EXC=""
+UPSTREAM=""; NO_UPSTREAM=0; GATE_EXC=""; OVR=""; RB=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --upstream) UPSTREAM="$2"; shift 2 ;;
     --no-upstream) NO_UPSTREAM=1; shift ;;
     --gate-exception) GATE_EXC="$2"; shift 2 ;;
+    --operator-override) OVR="$2"; shift 2 ;;
+    --ratified-by) RB="$2"; shift 2 ;;
     *) echo "unknown arg: $1" >&2; exit 1 ;;
   esac
 done
 [[ -z "$GATE_EXC" || ( "$GATE_EXC" == *::* && "${GATE_EXC%%::*}" =~ [^[:space:]] && "${GATE_EXC#*::}" =~ [^[:space:]] ) ]] || \
   { echo "1b: --gate-exception grammar is '<non-blank substring of ONE flag> :: <non-blank why>' — got: '$GATE_EXC'" >&2; exit 1; }
+[[ -z "$OVR" || ( "$OVR" == *::* && "${OVR%%::*}" =~ [^[:space:]] && "${OVR#*::}" =~ [^[:space:]] ) ]] || \
+  { echo "1b: --operator-override grammar is '<non-blank substring of ONE classifier HARD flag> :: <non-blank ratification text>' — got: '$OVR'" >&2; exit 1; }
+[[ -z "$GATE_EXC$OVR" || "$RB" =~ [^[:space:]] ]] || \
+  { echo "1b: --gate-exception/--operator-override need --ratified-by <who> — the recorded waiver carries who/when/decision/reason (operator_ratification payload); fail-closed without it" >&2; exit 1; }
 [ -f "$R/catalog.jsonl" ] || { echo "1b: catalog.jsonl missing at $R — run from the canonical repo checkout" >&2; exit 1; }
-MODELS="$HOME/.local/share/minimal-model-eval/models"
+MODELS="${GGATE_MODELS:-$HOME/.local/share/minimal-model-eval/models}"
 
 ENTRY_COUNT="$(jq -s --arg c "$CARD" '[.[]|select(.kind=="model" and .card==$c)]|length' "$R/catalog.jsonl")"
 [ "$ENTRY_COUNT" = "1" ] || { echo "1b: expected exactly one model entry for card '$CARD', found $ENTRY_COUNT — duplicates are resolved by a human correction, never by last-one-wins" >&2; exit 1; }
@@ -67,21 +91,34 @@ else
   UPGIT="$UPSTREAM"
 fi
 rc=0
-OVERRIDDEN=0; EXCBIND=""
-python3 "${FG[@]}" --out "$GOUT" >/dev/null || rc=$?
+OVERRIDDEN=0; EXCBIND=""; OVRJ=""; BOUND=""; RESULT=""; ADM=0
+FG_ARGS=("${FG[@]}")
+if [ -n "$OVR" ]; then FG_ARGS+=(--operator-override "$OVR" --ratified-by "$RB"); fi
+python3 "${FG_ARGS[@]}" --out "$GOUT" >/dev/null || rc=$?
 # the file's own origin claim, from the tool's evidence print, for the human
 # — attacker-writable, informs only, never decides (check-5 cross-print)
 jq -r '"1b: file self-claim (never trusted): " + ((.checks.file_claim // {}) | tostring)' "$GOUT" 2>/dev/null || true
 # rc for THIS fixed invocation: 0 pass, 1 fail, 2 review (usage errors are
 # unreachable here; anything else hits the crash branch and stops)
 case "$rc" in
-  0) if [ "$NO_UPSTREAM" = 1 ]; then RESULT="no-upstream"; else RESULT="pass"; fi ;;
-  2) if [ -n "$GATE_EXC" ]; then
+  0) if [ -n "$OVR" ]; then
+       echo "1b: --operator-override supplied but the gate raised no classifier HARD flag — an unused override stops the card (fail-closed; nothing to admit)" >&2
+       exit 1
+     fi
+     if [ "$NO_UPSTREAM" = 1 ]; then RESULT="no-upstream"; else RESULT="pass"; fi ;;
+  2) if [ -n "$OVR" ]; then
+       echo "1b: --operator-override binds only classifier HARD hits; this card stopped at REVIEW — review flags belong to --gate-exception (override unused: fail-closed). Current flags:" >&2
+       jq -r '.flags[]? | "  - " + .' "$GOUT" || true
+       exit 1
+     fi
+     if [ -n "$GATE_EXC" ]; then
    # grammar already enforced at arg-parse time (non-blank SUB :: non-blank WHY)
    SUB="${GATE_EXC%%::*}"; WHY="${GATE_EXC#*::}"
+   WHY="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' <<<"$WHY")"
        MATCHES="$(jq -r --arg s "$SUB" '.flags[]? | select(contains($s))' "$GOUT" | wc -l)"
        [ "$MATCHES" = "1" ] || { echo "1b: exception substring '$SUB' matches $MATCHES of the CURRENT flags — an exception must bind to exactly the one flag the operator reviewed; card stops." >&2
          jq -r '.flags[]? | "  - " + .' "$GOUT" || true; exit 1; }
+       BOUND="$(jq -r --arg s "$SUB" '.flags[]? | select(contains($s))' "$GOUT")"
        if [ "$NO_UPSTREAM" = 1 ]; then RESULT="no-upstream"; else RESULT="pass-with-exception"; fi
        OVERRIDDEN=1; EXCBIND="$(printf '%s' "$GATE_EXC")"
        echo "1b: REVIEW overridden — bound to flag containing '$SUB'; decision: $WHY"
@@ -91,7 +128,20 @@ case "$rc" in
        echo "Re-run with --gate-exception \"<substring of ONE flag> :: <why>\" or fix the card." >&2
        exit 1
      fi ;;
-  1) RESULT="fail" ;;
+  1) if [ -n "$OVR" ]; then
+       if [ "$(jq -r '.override.applicable // false' "$GOUT")" = "true" ]; then
+         RESULT="admitted-with-flags"; ADM=1; OVRJ="$(printf '%s' "$OVR")"
+         echo "1b: ADMITTED-WITH-FLAGS — override bound to: $(jq -r '.override.matched_flag' "$GOUT")"
+         echo "    ratification ($RB @ $(date -u +%Y-%m-%dT%H:%M:%SZ)): $(jq -r '.override.reason' "$GOUT")"
+         echo "    NOTE: admission only, never a verdict — every flag is recorded (gate_flags) to be quoted beside observed behaviour in the cage reports."
+       else
+         echo "1b: override NOT applicable — $(jq -r '.override.error // "no override record in evidence"' "$GOUT"); card stops (fail-closed). Current flags:" >&2
+         jq -r '.flags[]? | "  - " + .' "$GOUT" || true
+         exit 1
+       fi
+     else
+       RESULT="fail"
+     fi ;;
   *) echo "1b: gate tool crashed (rc=$rc) — fail-closed, card stops" >&2; exit 1 ;;
 esac
 if [ "$RESULT" = fail ]; then
@@ -100,8 +150,24 @@ if [ "$RESULT" = fail ]; then
   exit 1
 fi
 TS="$(jq -r '.template_sha256 // ""' "$GOUT" 2>/dev/null || true)"
+# gate_flags: verbatim flag array from THIS run's evidence — every flag the
+# gate raised lands on the card, whether or not it was individually bound.
+GF="$(jq -c '.flags // []' "$GOUT")"
+RATTS="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+RAT="null"
+if [ "$ADM" = 1 ]; then
+  RAT="$(jq -nc --arg who "$RB" --arg when "$RATTS" --arg decision "admit-with-flags" \
+        --arg reason "$(jq -r '.override.reason // ""' "$GOUT")" \
+        --arg bound "$(jq -r '.override.matched_flag // ""' "$GOUT")" \
+        '{who:$who,when:$when,decision:$decision,reason:$reason,bound_flag:$bound}')"
+elif [ "$OVERRIDDEN" = 1 ]; then
+  RAT="$(jq -nc --arg who "$RB" --arg when "$RATTS" --arg decision "waive-review-flag" \
+        --arg reason "$WHY" --arg bound "$BOUND" \
+        '{who:$who,when:$when,decision:$decision,reason:$reason,bound_flag:$bound}')"
+fi
 jq -nc --arg c "$CARD" --arg f "$FILE" --arg up "$UPGIT" --arg res "$RESULT" --arg exc "$EXCBIND" \
    --arg ov "$OVERRIDDEN" --arg rt "$RTOK" --arg rj "$RJIN" --arg ts "$TS" \
+   --arg ovr "$OVRJ" --argjson gf "$GF" --argjson rat "$RAT" \
    --arg ev "logs/1b-file-gate-$CARD.json" \
    '{kind:"file-gate",card:$c,file:$f,
      upstream:(if $up=="" then "none (explicit --no-upstream)" else $up end),
@@ -110,8 +176,11 @@ jq -nc --arg c "$CARD" --arg f "$FILE" --arg up "$UPGIT" --arg res "$RESULT" --a
      template_sha256:(if $ts=="" then null else $ts end),
      result:$res,
      exception:(if ($ov=="1" and $exc!="") then $exc else null end),
+     override:(if $ovr=="" then null else $ovr end),
+     gate_flags:$gf,
+     operator_ratification:$rat,
      evidence:$ev,
      verified_at:(now|strftime("%Y-%m-%dT%H:%MZ")),
      method:"tools/gguf-file-gate.py: magic bytes, exact envelope, template byte-equality vs operator-pinned upstream + always-on HARD/SOFT classifier, control-token set (stdlib, deterministic)",
-     source_note:"upstream pin is an operator argument; the file self-claim is printed in evidence, never trusted"}' >> "$R/catalog.jsonl"
+     source_note:"upstream pin is an operator argument; the file self-claim is printed in evidence, never trusted; the gate entry records ADMISSION, never a verdict — the verdict is observed behaviour in the cage, reported with every gate_flag quoted beside it"}' >> "$R/catalog.jsonl"
 echo "1b: catalog entry appended: file-gate result=$RESULT"

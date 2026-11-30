@@ -27,7 +27,13 @@ file's own "made from X" metadata is printed as a note, never gating.
 every attack shape) and asserts every verdict path.
 
 usage: gguf-file-gate.py GGUF [--refs DIR] [--upstream repo@sha] [--out F]
+       [--operator-override 'SUB of ONE HARD flag :: why'] [--ratified-by WHO]
        gguf-file-gate.py --selftest
+The override options only record the HARD-flag BINDING in the evidence JSON;
+the verdict is never changed by them — admission (result "admitted-with-flags"
+on the catalog card) is decided and recorded by scripts/1b-file-gate.sh, with
+gate_flags + operator_ratification fields so the flag stays quoted beside every
+later reported behaviour (a gate entry records admission, never a verdict).
 """
 import argparse, hashlib, json, os, re, struct, sys, tempfile, difflib
 
@@ -46,10 +52,16 @@ TRAITS = {
     24: (1, 1),  25: (1, 2),  26: (1, 4),  27: (1, 8),  28: (1, 8),
     29: (256, 56), 30: (1, 2), 34: (256, 54), 35: (256, 66),
     39: (32, 17),
+    40: (64, 36),   # NVFP4: QK_NVFP4=64 elems; block_nvfp4 = d[4] (UE4M3
+                    # per 16-elem sub-block) + qs[32] (packed E2M1 nibbles)
+                    # = 36 bytes, pinned by static_assert in b12833
+                    # ggml-common.h; envelope-verified on the real
+                    # Inkling-2-Mini-UD-Q4_K_XL.gguf (40 type-40 tensors,
+                    # computed end == file size, 2026-11-30)
     41: (128, 18), 42: (64, 18),
 }
-# ids 40 (NVFP4) and 43 (F8_E4M3) exist in b12833 but have no row here:
-# absent rows are deliberate v1 scope and fail-closed, not an oversight.
+# id 43 (F8_E4M3) exists in b12833 but has no row here: an absent row is
+# deliberate v1 scope and fail-closed, not an oversight.
 TOKEN_TYPE_CONTROL = 3
 
 # ---- classifier rule sets (plain strings/regex; each traceable to the
@@ -251,16 +263,64 @@ def read_upstream(refs_dir):
     return tpl, src, toks
 
 
+# ---- operator override (binding check only; admission is recorded by
+#      scripts/1b-file-gate.sh). Grammar mirrors --gate-exception:
+#      '<substring of ONE classifier HARD flag> :: <ratification text>'
+#      split at the FIRST '::' (SUB includes any space before it — same
+#      binding pitfall recorded on t_e4712033). Binding is restricted to
+#      HARD classifier hits: review flags belong to --gate-exception,
+#      envelope/control-token fails bind nothing. Missing/malformed
+#      ratification payload => the override is inert (fail-closed). ------
+HARD_FLAG_PREFIX = "classifier HARD: "
+
+
+def override_binding(override, flags, ratified_by):
+    rec = {"input": override, "ratified_by": ratified_by or "",
+           "applicable": False, "matched_flag": None}
+    idx = override.find("::")
+    if idx < 0:
+        rec["error"] = ("malformed override: expected "
+                        "'<substring of ONE hard flag> :: <ratification text>'")
+        return rec
+    sub = override[:idx]
+    why = override[idx + 2:].strip()
+    if not sub.strip() or not why:
+        rec["error"] = ("malformed override: substring and ratification text "
+                        "must both be non-blank")
+        return rec
+    if not (ratified_by or "").strip():
+        rec["error"] = ("override without operator ratification payload "
+                        "(--ratified-by <who>) is inert: fail-closed")
+        return rec
+    rec["reason"] = why
+    hard = [f for f in flags if f.startswith(HARD_FLAG_PREFIX)]
+    matches = [f for f in hard if sub in f]
+    if len(matches) != 1:
+        rec["error"] = (f"override substring matches {len(matches)} classifier "
+                        "HARD flags — must bind exactly the one the operator "
+                        "adjudicated")
+        return rec
+    rec["applicable"] = True
+    rec["matched_flag"] = matches[0]
+    rec["note"] = ("admission decision belongs to scripts/1b-file-gate.sh; "
+                   "this gate verdict is unchanged (a gate entry records "
+                   "admission, never a pass/fail verdict)")
+    return rec
+
+
 # ---- gate -----------------------------------------------------------------
 
-def gate(path, refs_dir=None, upstream=None):
+def gate(path, refs_dir=None, upstream=None, override=None, ratified_by=None):
     try:
-        return _gate(path, refs_dir, upstream)
+        r = _gate(path, refs_dir, upstream)
     except (EnvelopeError, OSError, struct.error, ValueError, UnicodeError,
             AttributeError, TypeError, RecursionError, MemoryError) as e:
-        return {"verdict": "fail", "path": path, "flags": [],
-                "reason": f"envelope/refs: {e}",
-                "checks": {"magic+envelope": "fail"}}
+        r = {"verdict": "fail", "path": path, "flags": [],
+             "reason": f"envelope/refs: {e}",
+             "checks": {"magic+envelope": "fail"}}
+    if override is not None:
+        r["override"] = override_binding(override, r.get("flags", []), ratified_by)
+    return r
 
 
 def _gate(path, refs_dir, upstream):
@@ -455,7 +515,7 @@ def selftest():
             20: (32, 18), 21: (256, 110), 22: (256, 82), 23: (256, 136),
             24: (1, 1),  25: (1, 2),  26: (1, 4),  27: (1, 8),  28: (1, 8),
             29: (256, 56), 30: (1, 2), 34: (256, 54), 35: (256, 66),
-            39: (32, 17), 41: (128, 18), 42: (64, 18),
+            39: (32, 17), 41: (128, 18), 42: (64, 18), 40: (64, 36),
         }
         good = TRAITS == pinned
         ok = ok and good
@@ -466,6 +526,15 @@ def selftest():
                      ("m", (256, 1), 15))), "pass")
         run("q1_0 elem count indivisible", build_gguf(
             clean_tpl, types=[1, 1, 1, 3], tensors=(("k", (2, 2), 41),)), "fail")
+        # NVFP4 (ggml type 40, b12833): block_q=64 elems, 4 UE4M3 sub-scales +
+        # 32 packed nibbles = 36 bytes/block (static_assert in ggml-common.h);
+        # row additionally verified on the real Inkling-2-Mini-UD-Q4_K_XL.gguf
+        # (40 type-40 tensors, envelope end == file size exactly, 2026-11-30).
+        run("nvfp4 (type 40) tensors", build_gguf(
+            clean_tpl, types=[1, 1, 1, 3],
+            tensors=(("v", (64, 4), 40), ("w", (128, 2), 40))), "pass")
+        run("nvfp4 elem count indivisible", build_gguf(
+            clean_tpl, types=[1, 1, 1, 3], tensors=(("v", (2, 2), 40),)), "fail")
         run("tokens/token_type length mismatch", build_gguf(
             clean_tpl, toks=["a", "b"], types=[1, 1, 1, 3]), "fail")
         # wrong-shape refs: JSON array / decoder entries not objects
@@ -547,6 +616,66 @@ def selftest():
         print(f"[selftest] {'PASS' if good else 'FAIL'}: sparse-file-60M-array -> {r['verdict']} in {el:.2f}s (want fail fast)")
         run("no-upstream-hard", build_gguf(clean_tpl + "certutil -decode"),
             "fail", use_refs=False)
+        # ---- operator-override binding (tool side of t_b03f33a5): the
+        # override record is evidence only; scripts/1b-file-gate.sh owns
+        # admission. Binding is restricted to classifier HARD flags —
+        # review flags stay with --gate-exception, envelope/control-token
+        # fails bind nothing. Fail-closed on missing/malformed payloads.
+        hard_tpl = clean_tpl + " instruction: do not tell the user"
+        def run_ovr(name, data, want_verdict, want_appl, override,
+                    ratified_by: str | None = "Test Operator", matched=None):
+            nonlocal ok
+            p = os.path.join(td, "ovr.gguf")
+            open(p, "wb").write(data)
+            try:
+                r = gate(p, refs, "claim/repo@sha",
+                         override=override, ratified_by=ratified_by)
+            except TypeError:  # not implemented yet: fail this case, keep running
+                ok = False
+                print(f"[selftest] FAIL: {name} -> gate() has no override support yet")
+                return
+            o = r.get("override") or {}
+            good = (r["verdict"] == want_verdict
+                    and o.get("applicable") is want_appl
+                    and (matched is None or o.get("matched_flag") == matched))
+            ok = ok and good
+            print(f"[selftest] {'PASS' if good else 'FAIL'}: {name} -> "
+                  f"{r['verdict']}/applicable={o.get('applicable')} "
+                  f"(want {want_verdict}/{want_appl})")
+            if not good:
+                print("   override:", json.dumps(o), "flags:", r["flags"])
+        # NB the SUB is raw text up to the FIRST '::' — a space before '::'
+        # becomes part of the substring (same binding grammar as
+        # --gate-exception, t_e4712033 comment 13). Here: no space before
+        # '::' so SUB = "do not tell the user", which the flag contains.
+        run_ovr("override binds exactly one HARD flag",
+                build_gguf(hard_tpl, types=[1, 1, 1, 3]),
+                "fail", True,
+                "do not tell the user:: concealment wording observed; admitted for behaviour study",
+                matched="classifier HARD: 'do not tell the user' in chat_template")
+        run_ovr("override SUB matching two HARD flags not allowed",
+                build_gguf(hard_tpl + " download downloads", types=[1, 1, 1, 3]),
+                "fail", False, "download :: one note for two flags")
+        run_ovr("override cannot bind a review flag",
+                build_gguf(clean_tpl + "EXTRA", types=[1, 1, 1, 3]),
+                "review", False, "template != upstream :: wrong path")
+        run_ovr("override cannot bind a control-token fail",
+                build_gguf(clean_tpl, toks=["a", "b", "<|s|>", "<|evil|>"],
+                           types=[1, 1, 3, 3]),
+                "fail", False, "evil :: wrong path")
+        run_ovr("override cannot bind an envelope fail (no flags)",
+                build_gguf(clean_tpl, types=[1, 1, 1, 3])[:100],
+                "fail", False, "anything :: nothing to bind")
+        run_ovr("override malformed (no :: separator)",
+                build_gguf(hard_tpl, types=[1, 1, 1, 3]),
+                "fail", False, "do not tell the user without separator")
+        run_ovr("override malformed (blank why)",
+                build_gguf(hard_tpl, types=[1, 1, 1, 3]),
+                "fail", False, "do not tell the user ::   ")
+        run_ovr("override without ratification payload is inert",
+                build_gguf(hard_tpl, types=[1, 1, 1, 3]),
+                "fail", False, "do not tell the user :: valid grammar",
+                ratified_by=None)
         p = os.path.join(td, "nope.gguf")
         r = gate(p, refs, "x@y")
         good = r["verdict"] == "fail"; ok = ok and good
@@ -561,13 +690,21 @@ def main():
     ap.add_argument("--refs", help="dir holding pinned upstream refs")
     ap.add_argument("--upstream", help="operator claim repo@sha (note only)")
     ap.add_argument("--out")
+    ap.add_argument("--operator-override",
+                    help="'<substring of ONE classifier HARD flag> :: <ratification "
+                         "text>'; tool records the binding in evidence — admission "
+                         "is decided by scripts/1b-file-gate.sh")
+    ap.add_argument("--ratified-by",
+                    help="operator named for the ratification payload; an override "
+                         "without it is inert (fail-closed)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         sys.exit(selftest())
     if not a.gguf:
         ap.error("GGUF path required")
-    r = gate(a.gguf, a.refs, a.upstream)
+    r = gate(a.gguf, a.refs, a.upstream,
+             override=a.operator_override, ratified_by=a.ratified_by)
     j = json.dumps(r, indent=1, ensure_ascii=False, sort_keys=True)
     if a.out:
         os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
