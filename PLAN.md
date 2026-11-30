@@ -202,3 +202,23 @@ does) or its base URL must be repointed. 04-probes.sh answers it.
   pass. 3b PDFs + comparison.pdf intentionally stale until 06/07 rerun
   on the Framework (needs logs/); correction is auditable via the
   appended source_note.
+- 2026-11-30 (t_b03f33a5 gate-scope, operator rules from t_e4712033
+  comments 6+7): gate entries record ADMISSION, never verdicts. File-gate
+  entries now carry gate_flags (verbatim flag array from the run's
+  evidence) + operator_ratification {who,when ISO-Z,decision,reason,
+  bound_flag} wherever a waiver was used. New --operator-override
+  '<substring of ONE classifier HARD flag> :: <ratification>' binds only
+  "classifier HARD: " hits and records result admitted-with-flags; it
+  requires --ratified-by <who> and stops the card when missing,
+  malformed, inapplicable or unused (fail-closed). --gate-exception
+  binding semantics unchanged (review flags only) but now also requires
+  --ratified-by (provenance tightening, deliberate — pass-2a re-runs are
+  skip-if-recorded so no recorded step changes). TRAITS table gains ggml
+  type 40 NVFP4 (64 elems / 36 bytes per block, b12833 static_assert +
+  envelope check on the real Inkling-2-Mini file); the inkling envelope
+  failure was a deliberate v1 table gap, now closed. Regression cover:
+  tools selftest (40 cases) + scripts/1b-selftest.sh admission matrix
+  (13 cases, sandboxed via GGATE_REPO/GGATE_MODELS seams). The 7
+  pre-existing pass-with-exception/no-upstream entries keep their old
+  shape (append-only): their unbound second flags live in the evidence
+  JSONs and must be quoted when those cards' behaviour is reported.

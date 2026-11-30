@@ -173,12 +173,21 @@ carries the `lineage: unverified` label everywhere it appears.
 
 Verdicts: pass; pass-with-exception (template mismatch or SOFT-rule flag,
 diff reviewed by a human, recorded on the card with who/when/what/why);
-fail (HARD-classifier hit, envelope anomaly, or control-token
+admitted-with-flags (classifier HARD hit carried under an operator
+override: '<substring of ONE classifier HARD flag> :: <ratification>'
+plus --ratified-by <who>; recorded on the card with gate_flags +
+operator_ratification — ADMISSION ONLY, never a verdict); fail (HARD-classifier
+hit without override, envelope anomaly, or control-token
 difference — card stops, the evidence is the finding); no-upstream
 (explicit operator declaration; checks 1, 2 and 3b still run; the card
 is labelled unverified in every report). A no-upstream card that also
 needed an exception keeps the no-upstream verdict AND carries the
 recorded exception — the label never gets laundered into a plain pass.
+No gate result — waived, no-upstream, or override-admitted — ever says a
+model is good: the gate records facts and dated operator sign-off so the
+card visibly says what is suspect; the judgement is the behaviour
+observed in the cage, and every reported result for a flagged card
+quotes the flag beside it (operator rule, t_e4712033 comments 6+7).
 
 ## Batch1 backfill
 

@@ -115,14 +115,36 @@ the session that made them.
   and the classifier (never automatic on a failed fetch). v1 scope is
   exactly these four checks — the patterns seen in the wild, not the
   whole known surface. Verdict field `result`: pass |
-  pass-with-exception | fail | no-upstream. A pass speaks ONLY to the
-  envelope and the template/tokenizer layer — never to the weights.
-- gate-exception (file gate) — the operator's recorded override of a
+  pass-with-exception | admitted-with-flags | fail | no-upstream. A pass
+  speaks ONLY to the envelope and the template/tokenizer layer — never to
+  the weights. Every file-gate entry (t_b03f33a5 onward) carries
+  `gate_flags`: the verbatim flag array from that run's evidence JSON —
+  every flag lands on the card, bound or not. Where an exception or
+  override was used, the entry also carries `operator_ratification`:
+  {who (--ratified-by), when (ISO-Z), decision (waive-review-flag |
+  admit-with-flags), reason, bound_flag}. A gate entry records ADMISSION,
+  never a verdict: the pass/fail for every card — flagged or clean — is
+  the behaviour observed in the cage, and reports must quote each
+  gate_flag beside the behaviour it belongs to.
+- gate-exception (file gate) — the operator's recorded waiver of a
   REVIEW verdict: '<non-blank substring of ONE flag> :: <non-blank
   why>'. The substring must match EXACTLY ONE flag the gate raised in
   that run; zero or multiple matches stop the card. An exception can
   never blanket-pass a card flagged for a different reason, and an
-  unused one fails fast at argument parsing.
+  unused one fails fast at argument parsing. Since t_b03f33a5 it
+  requires --ratified-by <who> alongside (recorded provenance; binding
+  semantics unchanged — review flags only).
+- operator-override (file gate) — the operator's recorded ADMISSION of a
+  card that failed on a classifier HARD hit: '<non-blank substring of
+  ONE classifier HARD flag> :: <non-blank ratification>'. Requires
+  --ratified-by <who>; binds only to "classifier HARD: " flags (review
+  flags belong to gate-exception; envelope anomalies and control-token
+  diffs bind nothing, ever). On a matching run the card is recorded with
+  result `admitted-with-flags` plus gate_flags + operator_ratification —
+  visible annotation, not clearance: the flagged trait is expected to
+  show up (or not) in observed behaviour, and the flag is quoted beside
+  every reported result. Missing, malformed, inapplicable or unused
+  override stops the card (fail-closed).
 - re-fetch-verify — catalog kind (dated) proving a re-downloaded model
   file is bit-identical to a card's served bytes: local sha256 ==
   model-entry sha256 == LFS oid at the pinned commit. Exists because
