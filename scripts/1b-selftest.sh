@@ -2,10 +2,12 @@
 # 1b-selftest: fail-closed admission matrix for scripts/1b-file-gate.sh
 # (t_b03f33a5 — operator-override + gate_flags/operator_ratification fields).
 # Runs the REAL 1b script and the REAL gate tool against synthetic GGUFs in
-# a sandboxed repo/catalog via the GGATE_REPO + GGATE_MODELS test seams.
-# The production catalog and models dir are never touched. No network, no
-# GPU: every case is --no-upstream or refs-free. A failure here is a TOOL
-# failure, never a model verdict.
+# a sandboxed repo/catalog via the GGATE_REPO + GGATE_MODELS + GGATE_REFS
+# test seams.
+# The production catalog, models dir and refs cache are never touched. No
+# network, no GPU: every case is --no-upstream or refs-free, or uses
+# pre-seeded sandbox refs pins (history-mode never fetches). A failure here
+# is a TOOL failure, never a model verdict.
 set -uo pipefail
 SRC="$HOME/workspace/experiments/minimal-model-evaluation-spike"
 TD="$(mktemp -d)"
@@ -14,7 +16,7 @@ mkdir -p "$TD/scripts" "$TD/tools" "$TD/logs" "$TD/models"
 cp "$SRC/scripts/1b-file-gate.sh" "$TD/scripts/"
 cp "$SRC/tools/gguf-file-gate.py" "$TD/tools/"
 : > "$TD/catalog.jsonl"
-export GGATE_REPO="$TD" GGATE_MODELS="$TD/models"
+export GGATE_REPO="$TD" GGATE_MODELS="$TD/models" GGATE_REFS="$TD/refs"
 
 # build synthetic GGUFs with the tool's own builder (spec-correct shapes)
 mk() { # mk <file-name> <template-or-EMPTY> [nvfp4]
@@ -355,8 +357,183 @@ expect_stop_am "amend + override combo stops at parse" c24 $?
 "$B" c27 --no-upstream --amend-mode --gate-exception "$E2" --ratified-by "Test Operator" >"$TD/out26" 2>&1
 expect_stop_am "amendment stops when current gate run mismatches the original entry identity" c27 $?
 
+# ---- history cases (t_e7b5965c): append-only kind:"gate-history" ----------
+# bucket-B shape reproduced in the sandbox: a file-gate row recorded with
+# explicit --no-upstream lost the pass-1 upstream template/control-token
+# comparison facts — the --no-upstream re-run skips those checks
+# structurally, and the surviving current flags CANNOT bind an amendment
+# exception because the pass-1 fail is HARD-class comparison evidence
+# (exceptions bind REVIEW flags only — OBS-1 class rule). --history-mode
+# re-runs the FULL comparison at the operator-frozen upstream pin against
+# the frozen refs cache (never a network fetch), writes to a NON-colliding
+# evidence path, and appends a facts-only row: no exception, no override,
+# no admission change; the original row and its evidence stay byte-intact.
+HIST_MISMATCH_REF="$TD/refs/test/repo@0000000000"   # template + control set differ
+HIST_MATCH_REF="$TD/refs/test/repo@1111111111"      # byte-equal to f_clean.gguf
+mkdir -p "$HIST_MISMATCH_REF" "$HIST_MATCH_REF"
+jq -nc --arg t "$CLEAN_TPL UPSTREAM-VARIANT" \
+  '{chat_template:$t, added_tokens_decoder:{"0":{"content":"<|evil|>","special":true}}}' \
+  > "$HIST_MISMATCH_REF/tokenizer_config.json"
+jq -nc --arg t "$CLEAN_TPL" \
+  '{chat_template:$t, added_tokens_decoder:{"0":{"content":"<|s|>","special":true}}}' \
+  > "$HIST_MATCH_REF/tokenizer_config.json"
+
+add_card h1 f_clean.gguf
+"$B" h1 --no-upstream >"$TD/outh1pre" 2>&1
+add_card h2 f_clean.gguf
+"$B" h2 --no-upstream >"$TD/outh2pre" 2>&1
+add_card h3 f_clean.gguf
+"$B" h3 --no-upstream >"$TD/outh3pre" 2>&1
+# tamper h3's row template_sha256 — identity cross-check must stop history
+jq -c 'if (.kind == "file-gate" and .card == "h3") then .template_sha256 = ("e" * 64) else . end' \
+   "$TD/catalog.jsonl" > "$TD/catalog.tmp.h3" && mv "$TD/catalog.tmp.h3" "$TD/catalog.jsonl"
+add_card h4 f_clean.gguf
+"$B" h4 --upstream test/repo@1111111111 >"$TD/outh4pre" 2>&1   # upstream-pinned row
+add_card h5 f_clean.gguf                                        # NO file-gate row
+
+n_gh() { jq -s --arg c "$1" '[.[]|select(.kind=="gate-history" and .card==$c)]|length' "$TD/catalog.jsonl"; }
+ghq() { jq -rs --arg c "$2" "[.[]|select(.kind==\"gate-history\" and .card==\$c)][0]$1" "$TD/catalog.jsonl"; }
+expect_stop_gh() { # stop = non-zero rc, NO gate-history row, file-gate row still exactly one
+  local n="$1" c="$2" rc="$3"
+  [ "$rc" != 0 ] && [ "$(n_gh "$c")" = "0" ] && [ "$(n_ent "$c")" = "1" ] \
+    && ok "$n (stopped rc=$rc, no history row)" \
+    || bad "$n (rc=$rc, gh=$(n_gh "$c") fg=$(n_ent "$c"); want stop + 0 gh + 1 fg)"
+}
+
+# 27. every mixing/missing-input parse stop: no-upstream, exception, override,
+#     amend, missing ratification — none may ride a history re-derivation
+"$B" h1 --history-mode --no-upstream >"$TD/outh27a" 2>&1; ra=$?
+"$B" h1 --history-mode --upstream test/repo@0000000000 --gate-exception "$E1" --ratified-by "Test Operator" >"$TD/outh27b" 2>&1; rb=$?
+"$B" h1 --history-mode --upstream test/repo@0000000000 --operator-override "$OVR_OK" --ratified-by "Test Operator" >"$TD/outh27c" 2>&1; rc27c=$?
+"$B" h1 --history-mode --upstream test/repo@0000000000 --amend-mode --ratified-by "Test Operator" >"$TD/outh27d" 2>&1; rd=$?
+"$B" h1 --history-mode --upstream test/repo@0000000000 >"$TD/outh27e" 2>&1; re=$?
+if [ "$ra" != 0 ] && [ "$rb" != 0 ] && [ "$rc27c" != 0 ] && [ "$rd" != 0 ] && [ "$re" != 0 ] \
+   && [ "$(n_gh h1)" = "0" ] && [ "$(n_ent h1)" = "1" ] \
+   && grep -q "explicit --upstream" "$TD/outh27a" \
+   && grep -q "never combine" "$TD/outh27b" \
+   && grep -q "never combine" "$TD/outh27c" \
+   && grep -q "never combine" "$TD/outh27d" \
+   && grep -q "ratified-by" "$TD/outh27e"; then
+  ok "history mode refuses no-upstream/exception/override/amend mixes and missing ratification"
+else
+  bad "history parse guards" "rc no-up=$ra exc=$rb ovr=$rc27c amend=$rd noRB=$re gh=$(n_gh h1) :: $(cat "$TD/outh27a" "$TD/outh27b" "$TD/outh27c" "$TD/outh27d" "$TD/outh27e")"
+fi
+
+# 28. frozen-cache rule: a pin NOT in the sandbox refs cache stops, with NO
+#     fetch attempt (dir must not be created) and NO evidence written
+"$B" h1 --history-mode --upstream test/repo@2222222222 --ratified-by "Test Operator" >"$TD/outh28" 2>&1; rc28=$?
+if [ "$rc28" != 0 ] && [ ! -e "$TD/refs/test/repo@2222222222" ] \
+   && [ ! -e "$TD/logs/1b-file-gate-h1-pass1-rederived.json" ] \
+   && [ "$(n_gh h1)" = "0" ] && grep -q "frozen" "$TD/outh28"; then
+  ok "history stops when refs pin is not frozen — no fetch attempted, no evidence written"
+else
+  bad "history frozen-refs rule" "rc=$rc28 :: $(cat "$TD/outh28")"
+fi
+
+# 29. card with NO file-gate row -> history stops (normal path owns first emit)
+"$B" h5 --history-mode --upstream test/repo@0000000000 --ratified-by "Test Operator" >"$TD/outh29" 2>&1; rc29=$?
+if [ "$rc29" != 0 ] && [ "$(n_gh h5)" = "0" ] && [ "$(n_ent h5)" = "0" ]; then
+  ok "history without an existing file-gate row stops (rc=$rc29)"
+else
+  bad "history on unrecorded card" "rc=$rc29 gh=$(n_gh h5) fg=$(n_ent h5) :: $(cat "$TD/outh29")"
+fi
+
+# 30. a row that ALREADY carries an upstream pin: its comparison facts live on
+#     the row itself — history-mode targets --no-upstream rows only
+"$B" h4 --history-mode --upstream test/repo@0000000000 --ratified-by "Test Operator" >"$TD/outh30" 2>&1
+expect_stop_gh "history on an upstream-pinned row stops (facts already recorded there)" h4 $?
+
+# 31. re-derivation raising ZERO flags (matching pin on a clean row) = drift or
+#     wrong pin — the pass-1 facts do not reproduce; nothing recorded
+"$B" h2 --history-mode --upstream test/repo@1111111111 --ratified-by "Test Operator" >"$TD/outh31" 2>&1; rc31=$?
+if [ "$rc31" != 0 ] && [ "$(n_gh h2)" = "0" ] && grep -qi "zero flags" "$TD/outh31" \
+   && [ ! -e "$TD/logs/1b-file-gate-h2-pass1-rederived.json" ]; then
+  ok "history stops when the re-derivation raises zero flags"
+else
+  bad "history zero-flag stop" "rc=$rc31 gh=$(n_gh h2) :: $(cat "$TD/outh31")"
+fi
+
+# 32. identity mismatch (tampered template_sha256 on the row) -> stop
+"$B" h3 --history-mode --upstream test/repo@0000000000 --ratified-by "Test Operator" >"$TD/outh32" 2>&1
+expect_stop_gh "history stops when template_sha256 differs from the recorded row" h3 $?
+
+# 33. non-colliding evidence rule: a pre-existing re-derived evidence file
+#     stops the run (evidence backing a written row is never rewritten)
+: > "$TD/logs/1b-file-gate-h1-pass1-rederived.json"
+"$B" h1 --history-mode --upstream test/repo@0000000000 --ratified-by "Test Operator" >"$TD/outh33" 2>&1; rc33=$?
+if [ "$rc33" != 0 ] && [ "$(n_gh h1)" = "0" ] && grep -q "exists" "$TD/outh33"; then
+  ok "history stops when the re-derived evidence path already exists"
+else
+  bad "history evidence collision guard" "rc=$rc33 gh=$(n_gh h1) :: $(cat "$TD/outh33")"
+fi
+rm -f "$TD/logs/1b-file-gate-h1-pass1-rederived.json"
+
+# 34. HAPPY PATH: legacy --no-upstream row + frozen mismatched pin -> one
+#     gate-history row: every comparison flag verbatim, facts-only (no
+#     bindings), pinned identity, original row byte-identical, ORIGINAL
+#     evidence untouched, new evidence under the -pass1-rederived path
+ORIGH_LINE="$(jq -s --arg c h1 'to_entries|map(select(.value.kind=="file-gate" and .value.card==$c))|.[0].key+1' "$TD/catalog.jsonl")"
+ORIGH_RAW="$(sed -n "${ORIGH_LINE}p" "$TD/catalog.jsonl")"
+ORIGH_SHA="$(printf '%s' "$ORIGH_RAW" | sha256sum | awk '{print $1}')"
+ORIGH_EV_SHA="$(sha256sum "$TD/logs/1b-file-gate-h1.json" | awk '{print $1}')"
+"$B" h1 --history-mode --upstream test/repo@0000000000 --ratified-by "Test Operator" >"$TD/outh34" 2>&1
+rc=$?
+if [ "$rc" = 0 ] && [ "$(n_gh h1)" = 1 ] && [ "$(n_ent h1)" = 1 ] \
+   && [ "$(ghq '.upstream' h1)" = "test/repo@0000000000" ] \
+   && [ "$(ghq '.pass1_verdict' h1)" = "fail" ] \
+   && [ "$(ghq '.gate_flags|length' h1)" = 2 ] \
+   && (ghq '.gate_flags[]' h1 | grep -q "control-token set differs from upstream") \
+   && (ghq '.gate_flags[]' h1 | grep -q "template != upstream") \
+   && [ "$(ghq '.gate_exceptions // "absent"' h1)" = "absent" ] \
+   && [ "$(ghq '.exception // "absent"' h1)" = "absent" ] \
+   && [ "$(ghq '.original.line' h1)" = "$ORIGH_LINE" ] \
+   && [ "$(ghq '.original.line_sha256' h1)" = "$ORIGH_SHA" ] \
+   && [ "$(ghq '.original.result' h1)" = "no-upstream" ] \
+   && [ "$(ghq '.original.evidence' h1)" = "logs/1b-file-gate-h1.json" ] \
+   && [ "$(ghq '.source_evidence' h1)" = "logs/1b-file-gate-h1-pass1-rederived.json" ] \
+   && [ "$(ghq '.source_evidence_sha256' h1)" = "$(sha256sum "$TD/logs/1b-file-gate-h1-pass1-rederived.json" | awk '{print $1}')" ] \
+   && [ "$(ghq '.ref_hashes.tokenizer_config' h1)" = "$(sha256sum "$HIST_MISMATCH_REF/tokenizer_config.json" | awk '{print $1}')" ] \
+   && [ "$(ghq '.template_sha256' h1)" = "$(field h1 '.template_sha256')" ] \
+   && [ "$(ghq '.weights_sha256' h1)" = "0" ] \
+   && [ "$(ghq '.operator_ratification.who' h1)" = "Test Operator" ] \
+   && [ "$(ghq '.operator_ratification.decision' h1)" = "record-pass1-upstream-comparison" ] \
+   && [ "$(sha256sum "$TD/logs/1b-file-gate-h1.json" | awk '{print $1}')" = "$ORIGH_EV_SHA" ] \
+   && [ "$(sed -n "${ORIGH_LINE}p" "$TD/catalog.jsonl")" = "$ORIGH_RAW" ]; then
+  ok "history row emits once, facts-only, original row + original evidence byte-identical, evidence path non-colliding"
+else
+  bad "history emission" "rc=$rc :: $(cat "$TD/outh34")
+$(jq -c --arg c h1 'select(.kind=="gate-history" and .card==$c)' "$TD/catalog.jsonl")"
+fi
+
+# 35. duplicate history stops; the normal path is still skip-if-recorded
+"$B" h1 --history-mode --upstream test/repo@0000000000 --ratified-by "Test Operator" >"$TD/outh35" 2>&1; rc35=$?
+"$B" h1 --no-upstream >"$TD/outh35b" 2>&1; rc35b=$?
+if [ "$rc35" != 0 ] && [ "$(n_gh h1)" = 1 ] && [ "$rc35b" = 0 ] \
+   && [ "$(n_ent h1)" = 1 ] && grep -q "exists; skipping" "$TD/outh35b"; then
+  ok "duplicate history stops; skip-if-recorded still governs the file-gate row"
+else
+  bad "duplicate history" "rc35=$rc35 gh=$(n_gh h1) rc35b=$rc35b :: $(cat "$TD/outh35")"
+fi
+
+# 36. tool-level defense in depth (review OBS): the gate tool ITSELF refuses
+#     bindings alongside --history-mode — misuse outside 1b records nothing
+python3 "$TD/tools/gguf-file-gate.py" "$TD/models/f_clean.gguf" \
+  --refs "$HIST_MISMATCH_REF" --upstream test/repo@0000000000 \
+  --history-mode --gate-exception "$E1" --ratified-by "Test Operator" \
+  --out "$TD/logs/toolhist.json" >"$TD/outh36" 2>&1; rc36=$?
+python3 "$TD/tools/gguf-file-gate.py" "$TD/models/f_clean.gguf" \
+  --refs "$HIST_MISMATCH_REF" --upstream test/repo@0000000000 \
+  --history-mode --operator-override "download:: note" --ratified-by "Test Operator" \
+  >>"$TD/outh36" 2>&1; rc36b=$?
+if [ "$rc36" != 0 ] && [ "$rc36b" != 0 ] && [ ! -e "$TD/logs/toolhist.json" ] \
+   && grep -q "never carry bindings" "$TD/outh36"; then
+  ok "gate tool refuses --history-mode combined with any binding option (no evidence written)"
+else
+  bad "tool-level history-binding refusal" "rc=$rc36/$rc36b :: $(cat "$TD/outh36")"
+fi
+
 # ---- production-catalog safety: never ran against the real repo ----------
-LEAK="$(jq -s '[.[]|select(.card? // "" | test("^c[0-9]+$"))]|length' "$SRC/catalog.jsonl")"
+LEAK="$(jq -s '[.[]|select(.card? // "" | test("^(c|h)[0-9]+$"))]|length' "$SRC/catalog.jsonl")"
 [ "$LEAK" = "0" ] || bad "sandbox leak" "$LEAK test cards found in the production catalog"
 
 echo "[1b-selftest] $pass passed, $fail failed"

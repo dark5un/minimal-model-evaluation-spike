@@ -177,6 +177,27 @@ the session that made them.
   show up (or not) in observed behaviour, and the flag is quoted beside
   every reported result. Missing, malformed, inapplicable or unused
   override stops the card (fail-closed).
+- gate-history (file gate, t_e7b5965c) — catalog kind: an append-only
+  FACTS row restoring the pass-1 upstream template/control-token
+  comparison flags on a file-gate row that was recorded with explicit
+  --no-upstream (that mode structurally skips those comparisons). Emitted
+  ONLY by scripts/1b-file-gate.sh --history-mode: the gate is re-run in
+  full comparison mode at the operator-frozen upstream pin against the
+  FROZEN refs cache (never a network fetch; a missing frozen cache is a
+  human decision), evidence lands on a non-colliding
+  logs/1b-file-gate-<card>-pass1-rederived.json path, and every guard is
+  fail-closed: exactly one target file-gate row with upstream 'none
+  (explicit --no-upstream)', history emits once per card, no
+  --gate-exception/--operator-override/--amend-mode may combine (1b
+  rejects at parse; the tool itself also refuses bindings alongside
+  --history-mode — defense in depth),
+  --ratified-by mandatory, the re-derivation must raise at least one
+  flag, template_sha256 must equal the recorded row's. The row carries
+  gate_flags verbatim, ref/template/weights identity hashes, the pinned
+  upstream, pass1_verdict (a recorded FACT — never an admission change)
+  and an {line, line_sha256, result, evidence} anchor to the original
+  row, which is never edited. HARD-class comparison findings are
+  recorded as facts and are NEVER re-bound or waived here.
 - re-fetch-verify — catalog kind (dated) proving a re-downloaded model
   file is bit-identical to a card's served bytes: local sha256 ==
   model-entry sha256 == LFS oid at the pinned commit. Exists because

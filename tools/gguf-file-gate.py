@@ -47,6 +47,12 @@ card whose legacy file-gate catalog row predates gate_flags; checks, bindings,
 verdict and exit codes are identical — scripts/1b-file-gate.sh owns the
 append-only kind:"file-gate-amend" catalog row (the original row is never
 edited).
+--history-mode (t_e7b5965c): marks the evidence as a pass-1 re-derivation at
+frozen refs (bucket-B rows recorded with explicit --no-upstream lost the
+upstream template/control-token comparison facts). Checks, verdict and exit
+codes are identical; bindings are NEVER part of a history run (HARD-class
+comparison fails are recorded as facts, not waived) — the append-only
+kind:"gate-history" catalog row is written by scripts/1b-file-gate.sh.
 """
 import argparse, hashlib, json, os, re, struct, sys, tempfile, difflib
 
@@ -396,7 +402,7 @@ def exception_bindings(exceptions, flags, ratified_by):
 # ---- gate -----------------------------------------------------------------
 
 def gate(path, refs_dir=None, upstream=None, override=None, ratified_by=None,
-         exceptions=None, amend_mode=False):
+         exceptions=None, amend_mode=False, history_mode=False):
     try:
         r = _gate(path, refs_dir, upstream)
     except (EnvelopeError, OSError, struct.error, ValueError, UnicodeError,
@@ -409,6 +415,12 @@ def gate(path, refs_dir=None, upstream=None, override=None, ratified_by=None,
         # the original run. Catalog side (skip-if-recorded relaxation +
         # file-gate-amend emission) lives in scripts/1b-file-gate.sh.
         r["amend_mode"] = True
+    if history_mode:
+        # pass-1 re-derivation marker (t_e7b5965c): full-comparison run at
+        # frozen refs whose evidence backs an append-only kind:"gate-history"
+        # facts row written by scripts/1b-file-gate.sh. Checks, verdict and
+        # exit codes are unchanged; bindings never ride history runs.
+        r["history_mode"] = True
     if override is not None:
         r["override"] = override_binding(override, r.get("flags", []), ratified_by)
     if exceptions:
@@ -872,6 +884,33 @@ def selftest():
         ok = ok and good
         print(f"[selftest] {'PASS' if good else 'FAIL'}: amend_mode recorded in evidence, "
               f"review-flag binding still applicable")
+        # ---- --history-mode (t_e7b5965c): the tool marks evidence as a
+        # frozen-refs pass-1 re-derivation; checks, verdict and exit codes
+        # are identical to a normal comparison run. Facts only: bindings
+        # (exceptions/overrides) are never part of a history run — the
+        # catalog gate-history row is written by scripts/1b-file-gate.sh.
+        hrefs = os.path.join(td, "hrefs")
+        os.makedirs(hrefs, exist_ok=True)
+        json.dump({"chat_template": clean_tpl, "added_tokens_decoder": {
+            "0": {"content": "<|evil|>", "special": True}}},
+            open(os.path.join(hrefs, "tokenizer_config.json"), "w"))
+        p = os.path.join(td, "hist.gguf")
+        open(p, "wb").write(build_gguf(clean_tpl, types=[1, 1, 1, 3]))
+        try:
+            r = gate(p, hrefs, "claim/repo@sha", history_mode=True)
+            good = (r.get("history_mode") is True and r["verdict"] == "fail"
+                    and "gate_exceptions" not in r and "override" not in r
+                    and any(f.startswith("control-token set differs from upstream")
+                            for f in r["flags"]))
+        except TypeError:  # not implemented yet: fail this case, keep running
+            good = False
+        ok = ok and good
+        print(f"[selftest] {'PASS' if good else 'FAIL'}: history_mode recorded in evidence; "
+              f"comparison fail verbatim, no bindings")
+        r = gate(p, hrefs, "claim/repo@sha")
+        good = "history_mode" not in r
+        ok = ok and good
+        print(f"[selftest] {'PASS' if good else 'FAIL'}: normal run has no history_mode marker")
         p = os.path.join(td, "nope.gguf")
         r = gate(p, refs, "x@y")
         good = r["verdict"] == "fail"; ok = ok and good
@@ -903,15 +942,33 @@ def main():
                     help="mark the evidence as an amendment re-run (t_6e99c204: "
                          "append-only catalog amendments for legacy file-gate "
                          "rows missing gate_flags); verdict and exit codes unchanged")
+    ap.add_argument("--history-mode", action="store_true",
+                    help="mark the evidence as a pass-1 re-derivation at frozen "
+                         "refs (t_e7b5965c: append-only kind:\"gate-history\" "
+                         "facts rows for --no-upstream rows that lost the "
+                         "upstream comparison flags); verdict and exit codes "
+                         "unchanged; bindings never ride history runs")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         sys.exit(selftest())
     if not a.gguf:
         ap.error("GGUF path required")
+    if a.history_mode and (a.operator_override or a.gate_exceptions):
+        # Defense in depth (t_e7b5965c review): 1b rejects these combos at
+        # parse; the tool itself must refuse too, so misuse OUTSIDE 1b can
+        # never mint history evidence carrying bindings. History evidence is
+        # facts-only by construction. Distinct exit (3) from the verdict
+        # codes 0/1/2; no evidence file is written.
+        print("gguf-file-gate: --history-mode never carry bindings — "
+              "--gate-exception/--operator-override cannot combine with a "
+              "history re-derivation (facts only); refusing (fail-closed)",
+              file=sys.stderr)
+        sys.exit(3)
     r = gate(a.gguf, a.refs, a.upstream,
              override=a.operator_override, ratified_by=a.ratified_by,
-             exceptions=a.gate_exceptions, amend_mode=a.amend_mode)
+             exceptions=a.gate_exceptions, amend_mode=a.amend_mode,
+             history_mode=a.history_mode)
     j = json.dumps(r, indent=1, ensure_ascii=False, sort_keys=True)
     if a.out:
         os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
