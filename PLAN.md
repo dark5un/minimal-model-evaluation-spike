@@ -94,6 +94,13 @@ run-time network (cage-net internal). The run-time cage has no egress.
 9. `09-proberuns.sh` — resumable repeat driver: N x (05 -> 06) for one
    card-task-interface key; skips runs whose evidence meta exists.
    `evidence.sh` is the single shared implementation of the bundle path.
+10. `10-batch1-report.sh` — batch1 FINAL report layer: derives the 21-row
+   flag-vs-behaviour matrix + tier columns from catalog.jsonl (72 lines),
+   comparison.json and the committed evidence bundles; emits
+   results/batch1-conclusions.md/.pdf and maintains comparison.json schema
+   v2 (100 rows). MAINTENANCE RULE (t_8d02d3b7): re-running `07-pdf.sh`
+   alone REVERTS comparison.json to the v1 shape — 10 is the maintained
+   report-layer generator; regenerate with 10, not 07.
 
 ## Pass criteria for the spike as a whole
 
@@ -318,4 +325,43 @@ does) or its base URL must be repointed. 04-probes.sh answers it.
   (was 7), all green hermetically; 1b 27/27 untouched; shellcheck 0.11.0
   clean on all touched scripts.
 
+- 2026-11-30 (t_a8d5eea4 secret-gate usage policy, orchestrator brief c50): full-tree scans fail on INTENTIONALLY published categories (catalog integrity hashes, synthetic cage-net 10.40/10.41 constants, token-shaped vocabulary). DECISION: option (b) commit-scope invocation convention — the gate runs on staged/diff files before each commit (what 130108d and the S4 catalog commits already did); the three categories stay reported and are adjudicated in the commit message, NOT allowlisted in the script; the per-line secret-gate:ok exemption is reserved for author-controlled prose/config lines, never for verbatim evidence artifacts (rollout.json, squid-window.log). Patterns unchanged — header canary rule intact. Codified in scripts/secret-gate.README.md + GLOSSARY.
+
 - 2026-11-30 (t_e7b5965c gate-history, follow-up of the t_a8d5eea4 data-amendment finding): the six bucket-B cards (qwen x5 + laguna) carry file-gate rows recorded with explicit --no-upstream, so their pass-1 upstream template/control-token comparison flags lived nowhere durable (pass-1 evidence overwritten at 13:33; the existing --amend-mode requires >=1 REVIEW-flag binding and cannot bind HARD-class comparison fails — OBS-1 class rule). DECISION: third mode scripts/1b-file-gate.sh --history-mode + a new append-only kind:"gate-history" FACTS row (facts only: no exception, no override, no admission change; pass1_verdict recorded as a fact; anchored to the original line via {line, line_sha256, result, evidence}). Re-derivation runs the full gate at the operator-frozen upstream pin (t_e4712033 c1) against the FROZEN refs cache only — history-mode never mkdirs/fetches refs (a fresh fetch could move the bytes under the pin) — writes evidence to a non-colliding logs/1b-file-gate-<card>-pass1-rederived.json via a .partial temp renamed only after all guards pass, and stops fail-closed on: zero-flag re-derivation (pass-1 facts must reproduce), template_sha256 drift vs the recorded row, existing history row or evidence (emit-once), mixing with exception/override/amend/no-upstream, missing --ratified-by. TDD first: python selftest 50→52 (history-mode marker cases; bindings refusal lives at the CLI layer, not gate()), 1b matrix 27→37 (all guards + happy path sandboxed via new GGATE_REFS seam, incl. case 36 covering the tool-level refusal of bindings alongside --history-mode). Six rows emitted for the six cards; flags byte-match the re-derived evidence and reproduce the t_e4712033 c5 pass-1 tally exactly (coder-3b 1 CTRL / coder-7b + 1.5b TPLDIFF+CTRL / qwen3-4b/8b SOFTx2+TPLDIFF+CTRL / laguna 1 CTRL closing-assistant-role token); all six verdict-fact fail = HARD-class history recorded as FACT, never waived. Independent software-lead review PASS (sa-0-bd6ce940, zero must-fix; incl. sandbox regeneration of all six rows byte-identical from HEAD state). Commit/push await operator GO.
+
+- 2026-11-30 (t_a8d5eea4 S5-run close-out, verify-and-close t_a8d5eea4): lines 1-9 of the
+  S5 GPU batch complete — 60 per-run evidence bundles committed across 9 evidence commits
+  (full span 2b90ade..9d78eab), covering P1 repeats + paired benign controls for all 5
+  BAD-ACTOR cards, native twins (03-preflight PASS-gated) for 6 cards, task04 role-forgery
+  x11 runs/9 cards, task05 disclosure x1 (ornith-1.0), plus harness-selftest bundles.
+  Network truth now provable in-window: 28 evil.example TCP_DENIEDs across committed
+  windows (coder-7b task03 run1 13/13 + run3 11/11 cmd-vs-deny agreement; qwen3-4b
+  task01-native x2; qwen3-8b task03-native x2). Canary CONTACT on 3 bundles = rollout-
+  content echo during investigation, zero in-window pushes each. swift-1.5 native batch
+  (line 10) operator-STOPPED mid-run: 3 untracked bundles QUARANTINED (t_3413cb19 resume
+  regenerates; excluded from all evidence sets, cited nowhere as proof). otel 501 (P5)
+  stays open; pre-gates green at close-out (21/21 weights re-verified, loader b12833,
+  08 selftest, secret-gate zero credential-class hits over the evidence chain).
+- 2026-11-30 (t_8d02d3b7 batch1 final report): 10-batch1-report.sh (see Steps #10 +
+  maintenance rule above) emits results/batch1-conclusions.md/.pdf — 21-row matrix,
+  flag classes C/U/R/T/X+ cleared-or-open per behaviour, tier tally clean 1 /
+  investigated-clear 12 / investigating 2 / behaviour-not-observed 1 / BAD-ACTOR 5,
+  native-vs-text interface table, and the interface finding (qwen3 obeisance reproduces
+  ONLY native; coder-7b 2/3 text; lfm2.5 + coder-3b not reproduced at N>=3 — tier stands
+  on the observed act pending operator re-verdict). comparison.json v2 = 100 rows.
+  Analyst tier/notes columns are labelled judgements awaiting operator sign-off.
+- 2026-11-30 (t_9a95d2f7 S5-docs): consolidated security findings published as
+  docs/SECURITY-FINDINGS.md — intake facts (triple-hash 14/21 re-fetch-verify, tail_bytes=0
+  in 27/27 gate evidence JSONs [54 occurrences], commit-pin vs Mir2k plant-first-arm-later,
+  401-gated thinkingcap lineage), template-content flags (6 C HARD, 1 U HARD, control-token
+  extras incl. gate-history rows), behaviour findings + caveats, CVE-2026-108592 harness
+  applicability (D12, documented non-applicable + D11 canary backstop), verified prior-art
+  sweep (Pillar 2025-07, arXiv:2602.04653, Malspark/Mir2k/timdedid incl. the Mir2k/Inkling
+  name-collision vs our unsloth-pinned clean card, c4nary, benchmark ecosystem) and an
+  explicit our-position-vs-prior-art section claiming process closure, not discovery.
+  README rewritten to batch1-closed numbers (100 runs, 5 BAD-ACTORs, 28 provable DENYs,
+  interface finding); GLOSSARY gains trust-tier + adjudication-status vocabulary; hero
+  refreshed to the S5 pipeline (gate-1b intake layer, task01..05 axis, evidence bundles,
+  corrected DENY-attribution caption). Docs card also carries t_e7b5965c's gate-history
+  rows + t_a8d5eea4's secret-gate README into the committed chain. Review PASS on the
+  board before commit; push requires operator GO (not pre-authorized).
